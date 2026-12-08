@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { NotionError, jsonArg } from '../src/notion.ts'
+import { JSON_ARRAY_PARAM, NotionError, jsonArg } from '../src/notion.ts'
 
 /*
  * `type: 'json'` tool parameters project to an annotation-only schema, so a model may send either the value itself or
@@ -53,6 +53,19 @@ describe('jsonArg object', () => {
       () => jsonArg('42', 'properties', 'object'),
       (error) => error instanceof NotionError && /properties.*object/i.test(error.message),
     )
+  })
+})
+
+describe('JSON_ARRAY_PARAM', () => {
+  it('advertises a typed array of objects, so a model is shown the shape Notion wants', () => {
+    const [array] = JSON_ARRAY_PARAM.oneOf
+    assert.equal(array.type, 'array')
+    assert.equal(array.items.type, 'object')
+  })
+
+  it('still accepts JSON text, which jsonArg parses', () => {
+    const [, text] = JSON_ARRAY_PARAM.oneOf
+    assert.equal(text.type, 'string')
   })
 })
 
