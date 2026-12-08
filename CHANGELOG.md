@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- The agent announcement names all seven `notion_*` tools (it omitted `notion_get_database`) and tells the agent to use them
+  for every Notion task, not another Notion tool such as a claude.ai connector, and to report a failed `notion_*` call
+  instead of falling back. The text moved to `src/guidance.ts`, and `src/index.ts` still re-exports `NOTION_GUIDANCE`.
 - `notion_search` titles a database row from its title property whatever that property is named. It used to fall back to
   the page id, so search results showed a UUID as the title.
 - `notion_create_page` and `notion_append_blocks` refuse a typed block with no payload (`{"type":"heading_2"}`) with its
