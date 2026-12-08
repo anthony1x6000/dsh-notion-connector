@@ -19,10 +19,10 @@ import {
   normalizeId,
   queryDatabase,
   readPage,
+  searchWorkspace,
   simplifyProperties,
-  trimSearchResult,
 } from './notion.ts'
-import { databaseSchema, describeDatabase, normalizeProperties } from './schema.ts'
+import { describeDatabase, normalizeForDatabase, normalizePageProperties } from './schema.ts'
 
 /** One text content block (the only render shape these tools emit). */
 function text(value: string): ContentBlock[] {
@@ -38,26 +38,18 @@ function renderJson(_args: unknown, value: unknown): ContentBlock[] {
 export function notionSearchTool() {
   return defineTool({
     name: 'notion_search',
-    description: 'Search pages and databases in the configured Notion workspace. Returns each result id, type, title, URL and last-edited time.' +
+    description: 'Search pages and databases in the configured Notion workspace by title (not full text), shared with the integration. Returns each result id, type, title, URL and last-edited time, up to 50 per call; when hasMore is true, call again with nextCursor as startCursor. ' +
       'Triggers: Notion, search Notion, find in Notion.',
     parameters: {
-      query: { type: 'string', description: 'Search keywords; omit to list what the workspace changed most recently' },
+      query: { type: 'string', description: 'Title keywords; omit to list what the workspace changed most recently' },
       objectType: { type: 'string', enum: ['page', 'database'], description: 'Return only this kind of object' },
-      limit: { type: 'integer', description: 'Maximum results, default 10, max 50' },
+      limit: { type: 'integer', description: 'Maximum results per call, default 10, max 50' },
+      startCursor: { type: 'string', description: 'nextCursor from the previous result, to read the next page of results' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     timeoutMs: 60_000,
     async execute(args) {
-      const body: any = { page_size: Math.min(Math.max(args.limit ?? 10, 1), 50) }
-      if (args.query !== undefined && args.query !== '') body.query = args.query
-      if (args.objectType !== undefined) body.filter = { value: args.objectType, property: 'object' }
-      const res = await notionCall('POST', '/v1/search', body)
-      return {
-        ok: true,
-        count: (res.results ?? []).length,
-        hasMore: res.has_more === true,
-        results: (res.results ?? []).map(trimSearchResult),
-      }
+      return searchWorkspace(args)
     },
   })
 }
@@ -66,18 +58,20 @@ export function notionSearchTool() {
 export function notionReadPageTool() {
   return defineTool({
     name: 'notion_read_page',
-    description: 'Read a Notion page title, properties and content blocks. pageId accepts a page id (like 8ab3e1c2-xxxx-...) or a full page URL.' +
+    description: 'Read a Notion page title, properties and content blocks. pageId accepts a page id (like 8ab3e1c2-xxxx-...) or a full page URL. ' +
+      'Reads up to 200 top-level blocks; when truncated is true, call again with afterBlockId set to nextAfterBlockId to read the rest. A block flagged childrenTruncated has more nested content than was read. ' +
       'Triggers: read Notion page, view Notion content.',
     parameters: {
       pageId: { type: 'string', required: true, description: 'Page id or full page URL' },
       includeChildren: { type: 'boolean', description: 'Also read the content blocks (default true)' },
       depth: { type: 'integer', description: 'Nested block recursion depth, default 2, max 3' },
+      afterBlockId: { type: 'string', description: 'nextAfterBlockId from a truncated read: continue after that block' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     timeoutMs: 60_000,
     async execute(args) {
       const depth = args.depth === undefined ? 2 : Math.min(Math.max(args.depth, 0), 3)
-      return readPage(String(args.pageId), args.includeChildren !== false, depth)
+      return readPage(String(args.pageId), args.includeChildren !== false, depth, notionCall, args.afterBlockId)
     },
   })
 }
@@ -104,7 +98,7 @@ export function notionGetDatabaseTool() {
 export function notionQueryDatabaseTool() {
   return defineTool({
     name: 'notion_query_database',
-    description: 'Query entries in a Notion database. filter and sorts use the native Notion structures (see https://developers.notion.com/reference/post-database-query).' +
+    description: 'Query entries in a Notion database. filter and sorts use the native Notion structures (see https://developers.notion.com/reference/post-database-query). Returns up to 100 entries per call; when hasMore is true the database has more, so call again with nextCursor as startCursor before answering a count or a full list.' +
       'Triggers: query Notion database, database entries.',
     parameters: {
       databaseId: { type: 'string', required: true, description: 'Database id or URL' },
@@ -113,7 +107,7 @@ export function notionQueryDatabaseTool() {
         ...JSON_ARRAY_PARAM,
         description: 'Sort array of native Notion sorts, e.g. [{"timestamp":"last_edited_time","direction":"descending"}]',
       },
-      pageSize: { type: 'integer', description: 'Entries per page, default 20, max 100' },
+      pageSize: { type: 'integer', description: 'Entries per call, default 100, max 100' },
       startCursor: { type: 'string', description: 'Paging cursor (nextCursor from the previous result)' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
@@ -132,7 +126,7 @@ export function notionQueryDatabaseTool() {
 export function notionCreatePageTool() {
   return defineTool({
     name: 'notion_create_page',
-    description: 'Create a page in Notion. For a database parent, call notion_get_database first: property names must match the schema. Plain values are converted (string → title/rich_text/select, number, boolean, string array → multi_select, date string); native values like {"rich_text":[...]} also work. children use the native block structures.' +
+    description: 'Create a page in Notion. For a database parent, call notion_get_database first: property names must match the schema. For a database parent, plain values are converted by property type (string → title/rich_text/select/url/email, number, boolean, string array → multi_select, relation or people ids, "start → end" date range); native values like {"rich_text":[...]} also work. For a page parent, only title is set, and a plain string is converted. Formula, rollup and created/edited properties are read-only. children use the native block structures; a rich_text string is converted, and text over 2000 characters is split into runs.' +
       'Triggers: create Notion page, write to Notion, save to Notion.',
     parameters: {
       parentType: { type: 'string', enum: ['page', 'database'], required: true, description: 'Parent object type' },
@@ -146,10 +140,13 @@ export function notionCreatePageTool() {
     output: { schema: { type: 'json' }, render: renderJson },
     timeoutMs: 60_000,
     async execute(args) {
-      const schema = args.parentType === 'database' ? await databaseSchema(args.parentId) : null
+      const plain = jsonArg<Record<string, unknown>>(args.properties, 'properties', 'object') ?? {}
+      const properties = args.parentType === 'database'
+        ? await normalizeForDatabase(args.parentId, plain)
+        : normalizePageProperties(plain)
       return createPage(
         { type: args.parentType, id: args.parentId },
-        normalizeProperties(schema, jsonArg<Record<string, unknown>>(args.properties, 'properties', 'object') ?? {}),
+        properties,
         notionBlocks(jsonArg<any[]>(args.children, 'children', 'array') ?? [], 'children'),
       )
     },
@@ -175,7 +172,9 @@ export function notionUpdatePageTool() {
       if (properties !== undefined) {
         const page = await notionCall('GET', `/v1/pages/${normalizeId(args.pageId)}`)
         const databaseId = page.parent?.type === 'database_id' ? page.parent.database_id : undefined
-        body.properties = normalizeProperties(databaseId ? await databaseSchema(databaseId) : null, properties)
+        body.properties = databaseId
+          ? await normalizeForDatabase(databaseId, properties)
+          : normalizePageProperties(properties)
       }
       if (typeof args.archived === 'boolean') body.archived = args.archived
       if (Object.keys(body).length === 0) throw new NotionError('provide properties or archived')

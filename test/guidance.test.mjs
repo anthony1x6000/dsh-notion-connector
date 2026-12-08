@@ -35,4 +35,19 @@ describe('NOTION_GUIDANCE', () => {
   it('forbids falling back to another Notion tool after a notion_* call fails', () => {
     assert.match(NOTION_GUIDANCE, /if a notion_\* (call|tool) fails, report the error/i)
   })
+
+  it('forbids reading the token file, calling the API directly, or asking the user to paste the token', () => {
+    assert.match(NOTION_GUIDANCE, /never read ~\/\.dsh\/notion\.json/i)
+    assert.match(NOTION_GUIDANCE, /call the Notion API directly/i)
+    assert.match(NOTION_GUIDANCE, /ask the user to paste the token into chat/i)
+  })
+
+  it('warns that search matches titles only and pages with startCursor', () => {
+    assert.match(NOTION_GUIDANCE, /matches titles/i)
+    assert.match(NOTION_GUIDANCE, /startCursor/)
+  })
+
+  it('warns that Notion-hosted file URLs expire', () => {
+    assert.match(NOTION_GUIDANCE, /file URLs expire/i)
+  })
 })

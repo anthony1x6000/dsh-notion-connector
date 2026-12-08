@@ -152,17 +152,56 @@ export function notionBlocks(children: unknown[], name: string): any[] {
           `${name}[${index}] has type "${type}" but no "${type}" payload. Add it, e.g. {"type":"${type}","${type}":{...}}.`,
         )
       }
-      return { ...block, object: 'block', type }
+      return finishBlock(block, type)
     }
 
     if (payloads.length === 1) {
-      return { ...block, object: 'block', type: payloads[0] }
+      return finishBlock(block, payloads[0]!)
     }
 
     throw new NotionError(
       `${name}[${index}] needs a "type" naming the block (or exactly one payload key to infer it), e.g. {"object":"block","type":"paragraph","paragraph":{...}}.`,
     )
   })
+}
+
+/** Notion's per-text-run character limit. */
+const RICH_TEXT_LIMIT = 2000
+
+/** Split text into pieces of at most RICH_TEXT_LIMIT UTF-16 units, never inside a code point. */
+function splitContent(content: string): string[] {
+  const chunks: string[] = []
+  let current = ''
+  for (const ch of content) {
+    if (current.length + ch.length > RICH_TEXT_LIMIT) {
+      chunks.push(current)
+      current = ''
+    }
+    current += ch
+  }
+  chunks.push(current)
+  return chunks
+}
+
+/** A rich_text value as Notion takes it: a plain string becomes one run, and over-long runs are split. */
+function normalizeRichText(value: unknown): unknown {
+  if (typeof value === 'string') return value === '' ? [] : [{ text: { content: value } }]
+  if (!Array.isArray(value)) return value
+  return value.flatMap((run) => {
+    const content = run?.text?.content
+    if (typeof content !== 'string' || content.length <= RICH_TEXT_LIMIT) return [run]
+    return splitContent(content).map((piece) => ({ ...run, text: { ...run.text, content: piece } }))
+  })
+}
+
+/** Attach the object/type envelope and normalize the payload's rich_text. */
+function finishBlock(block: Record<string, unknown>, type: string): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...block, object: 'block', type }
+  const payload = block[type]
+  if (payload !== null && typeof payload === 'object' && 'rich_text' in payload) {
+    out[type] = { ...payload, rich_text: normalizeRichText((payload as Record<string, unknown>).rich_text) }
+  }
+  return out
 }
 
 /** Human wording for the value `jsonArg` rejected. */
@@ -211,6 +250,10 @@ export async function notionRequest(
   return data
 }
 
+/** Returned when no Integration Token is saved: the user adds it, the agent never asks for it in chat. */
+export const NOT_CONFIGURED_MESSAGE =
+  'Notion is not configured: no Integration Token is saved. Tell the user to add one under Settings -> Notion (create one at https://www.notion.so/my-integrations), then stop; do not ask them to paste it into the chat.'
+
 /** Read the stored token and call the API; friendly error when unconfigured. */
 export async function notionCall(
   method: string,
@@ -219,11 +262,7 @@ export async function notionCall(
   signal?: AbortSignal,
 ): Promise<any> {
   const token = (readConfig().token ?? '').trim()
-  if (token === '') {
-    throw new NotionError(
-      'Notion is not configured yet: paste an Integration Token in Settings -> Notion (create one at https://www.notion.so/my-integrations).',
-    )
-  }
+  if (token === '') throw new NotionError(NOT_CONFIGURED_MESSAGE)
   return notionRequest(token, method, path, body, signal)
 }
 
@@ -235,13 +274,13 @@ export function friendlyNotionError(error: unknown): string {
       case 401:
         return `Notion token is invalid or was revoked (401): ${message}`
       case 404:
-        return `Notion resource not found (404): ${message}. Check that the page or database is shared with this integration and that the id is correct.`
+        return `Notion resource not found (404): ${message}. Check that the page or database is shared with this integration and that the id is correct. If the id is a database, use notion_query_database or notion_get_database instead of notion_read_page.`
       case 400:
         return `Notion rejected the request parameters (400 ${error.code ?? ''}): ${message}`
       case 409:
         return `Notion conflict (409): ${message}`
       case 429:
-        return `Notion rate limit reached (429): ${message}`
+        return `Notion rate limit reached (429): ${message}. Wait a few seconds before retrying; Notion allows about 3 requests per second.`
       default:
         return `Notion API error [${error.status ?? '?'}]: ${message}`
     }
@@ -311,7 +350,10 @@ export function propValue(p: any): unknown {
     case 'last_edited_by': return p.last_edited_by ? p.last_edited_by.name : null
     case 'created_time': return p.created_time
     case 'last_edited_time': return p.last_edited_time
-    default: return JSON.stringify(p)
+    case 'files': return (p.files ?? []).map((f: any) => ({ name: f.name, url: f.file?.url ?? f.external?.url ?? null }))
+    case 'unique_id': return p.unique_id ? `${p.unique_id.prefix ? `${p.unique_id.prefix}-` : ''}${p.unique_id.number}` : null
+    case 'verification': return p.verification ? p.verification.state : null
+    default: return `unsupported property type: ${p.type}`
   }
 }
 
@@ -365,9 +407,15 @@ const NESTED_TYPES: Record<string, true> = {
   toggle: true,
   bulleted_list_item: true,
   numbered_list_item: true,
+  to_do: true,
   quote: true,
   callout: true,
   paragraph: true,
+  heading_1: true,
+  heading_2: true,
+  heading_3: true,
+  column_list: true,
+  column: true,
   synced_block: true,
   template: true,
   table: true,
@@ -380,6 +428,52 @@ export function blockLinks(b: any): string[] {
   return rich.map((r: any) => r?.href).filter((href: unknown): href is string => typeof href === 'string')
 }
 
+/** Walk every page of one block's children, calling `visit` per block until it returns false. */
+async function eachChild(blockId: string, call: NotionCaller, visit: (block: any) => Promise<boolean>): Promise<void> {
+  let cursor: string | null = null
+  for (;;) {
+    let path = `/v1/blocks/${encodeURIComponent(normalizeId(blockId))}/children?page_size=100`
+    if (cursor !== null) path += `&start_cursor=${encodeURIComponent(cursor)}`
+    const res = await call('GET', path)
+    for (const b of res.results ?? []) {
+      if (!(await visit(b))) return
+    }
+    if (res.has_more !== true || typeof res.next_cursor !== 'string') return
+    cursor = res.next_cursor
+  }
+}
+
+/** One block as the agent reads it, with its nested children read up to `budget` blocks. */
+async function blockItem(
+  b: any,
+  depth: number,
+  budget: number,
+  call: NotionCaller,
+): Promise<{ item: any; childrenCut: boolean }> {
+  const item: any = { id: b.id, type: b.type, text: blockText(b) }
+  const links = blockLinks(b)
+  if (links.length > 0) item.links = links
+  let childrenCut = false
+  if (depth > 0 && b.has_children === true && NESTED_TYPES[b.type] === true) {
+    if (budget <= 0) {
+      item.childrenTruncated = true
+      childrenCut = true
+    } else {
+      try {
+        const kids = await fetchBlocksRecursive(b.id, depth - 1, budget, call)
+        if (kids.items.length > 0) item.children = kids.items
+        if (kids.truncated) {
+          item.childrenTruncated = true
+          childrenCut = true
+        }
+      } catch (error) {
+        item.childrenError = friendlyNotionError(error)
+      }
+    }
+  }
+  return { item, childrenCut }
+}
+
 /** Fetch a block's children recursively (paginated, bounded by `cap`). */
 export async function fetchBlocksRecursive(
   blockId: string,
@@ -388,32 +482,57 @@ export async function fetchBlocksRecursive(
   call: NotionCaller = notionCall,
 ): Promise<{ items: any[]; truncated: boolean }> {
   const out: any[] = []
-  let cursor: string | null = null
   let truncated = false
-  for (;;) {
-    let path = `/v1/blocks/${encodeURIComponent(normalizeId(blockId))}/children?page_size=100`
-    if (cursor !== null) path += `&start_cursor=${encodeURIComponent(cursor)}`
-    const res = await call('GET', path)
-    const list: any[] = res.results ?? []
-    for (const b of list) {
-      if (out.length >= cap) return { items: out, truncated: true }
-      const item: any = { id: b.id, type: b.type, text: blockText(b) }
-      const links = blockLinks(b)
-      if (links.length > 0) item.links = links
-      if (depth > 0 && b.has_children === true && NESTED_TYPES[b.type] === true) {
-        try {
-          const kids = await fetchBlocksRecursive(b.id, depth - 1, cap - out.length, call)
-          if (kids.items.length > 0) item.children = kids.items
-          if (kids.truncated) truncated = true
-        } catch (error) {
-          item.childrenError = friendlyNotionError(error)
-        }
-      }
-      out.push(item)
+  await eachChild(blockId, call, async (b) => {
+    if (out.length >= cap) {
+      truncated = true
+      return false
     }
-    if (res.has_more !== true || typeof res.next_cursor !== 'string') return { items: out, truncated }
-    cursor = res.next_cursor
+    const { item, childrenCut } = await blockItem(b, depth, cap - out.length - 1, call)
+    out.push(item)
+    if (childrenCut) truncated = true
+    return true
+  })
+  return { items: out, truncated }
+}
+
+/** Top-level blocks of a page, up to `cap`; `afterBlockId` resumes after a block from an earlier read. */
+async function readTopLevel(
+  pageId: string,
+  depth: number,
+  cap: number,
+  call: NotionCaller,
+  afterBlockId?: string,
+): Promise<{ items: any[]; truncated: boolean; nextAfterBlockId?: string }> {
+  const out: any[] = []
+  let skipping = afterBlockId !== undefined
+  let cut: { truncated: boolean; nextAfterBlockId?: string } = { truncated: false }
+  await eachChild(pageId, call, async (b) => {
+    if (skipping) {
+      if (b.id === afterBlockId) skipping = false
+      return true
+    }
+    const last = out.length > 0 ? out[out.length - 1].id : undefined
+    if (out.length >= cap) {
+      cut = { truncated: true, nextAfterBlockId: last }
+      return false
+    }
+    const { item, childrenCut } = await blockItem(b, depth, cap - out.length - 1, call)
+    if (childrenCut && out.length > 0) {
+      cut = { truncated: true, nextAfterBlockId: last }
+      return false
+    }
+    out.push(item)
+    if (childrenCut) {
+      cut = { truncated: true, nextAfterBlockId: item.id }
+      return false
+    }
+    return true
+  })
+  if (afterBlockId !== undefined && skipping) {
+    throw new NotionError(`afterBlockId ${afterBlockId} is not a top-level block of this page. Use the nextAfterBlockId from the previous read.`)
   }
+  return { items: out, ...cut }
 }
 
 /** Read one page: metadata + simplified properties + (optional) content blocks. */
@@ -422,6 +541,7 @@ export async function readPage(
   includeChildren: boolean,
   depth: number,
   call: NotionCaller = notionCall,
+  afterBlockId?: string,
 ): Promise<any> {
   const pageId = normalizeId(pageIdRaw)
   const page = await call('GET', `/v1/pages/${encodeURIComponent(pageId)}`)
@@ -435,9 +555,12 @@ export async function readPage(
     properties: simplifyProperties(page.properties),
   }
   if (includeChildren) {
-    const { items, truncated } = await fetchBlocksRecursive(pageId, depth, BLOCK_CAP, call)
+    const { items, truncated, nextAfterBlockId } = await readTopLevel(pageId, depth, BLOCK_CAP, call, afterBlockId)
     result.blocks = items
-    if (truncated) result.truncated = true
+    if (truncated) {
+      result.truncated = true
+      if (nextAfterBlockId !== undefined) result.nextAfterBlockId = nextAfterBlockId
+    }
   }
   return { ok: true, page: result }
 }
@@ -459,7 +582,15 @@ export async function createPage(
   if (head.length > 0) body.children = head
   const res = await call('POST', '/v1/pages', body)
   const rest = children.slice(MAX_CHILDREN)
-  if (rest.length > 0) await appendBlocks(res.id, rest, undefined, call)
+  if (rest.length > 0) {
+    try {
+      await appendBlocks(res.id, rest, undefined, call)
+    } catch (error) {
+      throw new NotionError(
+        `The page was created (id ${res.id}, ${res.url}), but adding its content failed: ${friendlyNotionError(error)}. Do not create it again; append the remaining content to that page instead.`,
+      )
+    }
+  }
   return { ok: true, id: res.id, url: res.url }
 }
 
@@ -476,24 +607,48 @@ export async function appendBlocks(
     const body: any = { children: batch }
     // `after` only positions the first batch; later batches continue at the end.
     if (i === 0 && after !== undefined) body.after = normalizeId(after)
-    const res = await call('PATCH', `/v1/blocks/${encodeURIComponent(normalizeId(blockId))}/children`, body)
+    let res: any
+    try {
+      res = await call('PATCH', `/v1/blocks/${encodeURIComponent(normalizeId(blockId))}/children`, body)
+    } catch (error) {
+      if (inserted.length === 0) throw error
+      throw new NotionError(
+        `${inserted.length} of ${children.length} blocks were appended to ${normalizeId(blockId)} before this error: ${friendlyNotionError(error)}. Do not append them again; read the page to see what is there, then append only the rest.`,
+      )
+    }
     // With `after`, Notion echoes the trailing sibling after the created blocks.
     for (const b of (res.results ?? []).slice(0, batch.length)) inserted.push(b.id)
   }
   return { ok: true, inserted }
 }
 
-/** Query a database with an optional native filter/sorts, paginated. */
-export async function queryDatabase(args: any, signal?: AbortSignal): Promise<any> {
-  const body: any = { page_size: Math.min(Math.max(args.pageSize ?? 20, 1), 100) }
+/** Search pages and databases by title, one page of results at a time. */
+export async function searchWorkspace(args: any, call: NotionCaller = notionCall): Promise<any> {
+  const body: any = { page_size: Math.min(Math.max(args.limit ?? 10, 1), 50) }
+  if (args.query !== undefined && args.query !== '') body.query = args.query
+  if (args.objectType !== undefined) body.filter = { value: args.objectType, property: 'object' }
+  if (args.startCursor !== undefined) body.start_cursor = args.startCursor
+  const res = await call('POST', '/v1/search', body)
+  const hasMore = res.has_more === true && typeof res.next_cursor === 'string'
+  return {
+    ok: true,
+    count: (res.results ?? []).length,
+    hasMore,
+    nextCursor: hasMore ? res.next_cursor : null,
+    results: (res.results ?? []).map(trimSearchResult),
+  }
+}
+
+/** Query a database with an optional native filter/sorts, paginated (100 rows per page by default). */
+export async function queryDatabase(args: any, call: NotionCaller = notionCall): Promise<any> {
+  const body: any = { page_size: Math.min(Math.max(args.pageSize ?? 100, 1), 100) }
   if (args.filter !== undefined) body.filter = args.filter
   if (args.sorts !== undefined) body.sorts = args.sorts
   if (args.startCursor !== undefined) body.start_cursor = args.startCursor
-  const res = await notionCall(
+  const res = await call(
     'POST',
     `/v1/databases/${encodeURIComponent(normalizeId(args.databaseId))}/query`,
     body,
-    signal,
   )
   return {
     ok: true,
