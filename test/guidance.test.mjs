@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { NOTION_GUIDANCE } from '../src/guidance.ts'
+
+/*
+ * Agents kept reaching for another Notion tool (a claude.ai / MCP Notion connector) instead of notion_*, and the guidance
+ * never listed notion_get_database. The announcement must name every agent tool and forbid falling back to other Notion tools.
+ */
+
+const TOOL_NAMES = [
+  'notion_search',
+  'notion_read_page',
+  'notion_get_database',
+  'notion_query_database',
+  'notion_create_page',
+  'notion_update_page',
+  'notion_append_blocks',
+]
+
+describe('NOTION_GUIDANCE', () => {
+  it('names every notion_* agent tool', () => {
+    for (const name of TOOL_NAMES) assert.match(NOTION_GUIDANCE, new RegExp(name), `missing ${name}`)
+  })
+
+  it('tells the agent to use the notion_* tools for every Notion task', () => {
+    assert.match(NOTION_GUIDANCE, /use (these|its|the) (notion_\*|dsh-notion) tools for (every|all) Notion/i)
+  })
+
+  it('forbids switching to another Notion tool, such as a claude.ai or MCP Notion connector', () => {
+    assert.match(NOTION_GUIDANCE, /do not (use|switch to) any other Notion tool/i)
+    assert.match(NOTION_GUIDANCE, /claude\.ai/i)
+  })
+
+  it('forbids falling back to another Notion tool after a notion_* call fails', () => {
+    assert.match(NOTION_GUIDANCE, /if a notion_\* (call|tool) fails, report the error/i)
+  })
+})
