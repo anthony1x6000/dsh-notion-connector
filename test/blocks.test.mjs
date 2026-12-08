@@ -69,4 +69,25 @@ describe('notionBlocks', () => {
   it('refuses an empty block', () => {
     assert.throws(() => notionBlocks([{}], 'children'), NotionError)
   })
+
+  it('turns a plain string rich_text into a rich_text array', () => {
+    const out = notionBlocks([{ type: 'paragraph', paragraph: { rich_text: 'hi' } }], 'children')
+    assert.deepEqual(out[0].paragraph.rich_text, [{ text: { content: 'hi' } }])
+  })
+
+  it('splits a text run over Notion\'s 2000-character limit into several runs, losing no text', () => {
+    const long = 'a'.repeat(4500)
+    const out = notionBlocks([{ type: 'paragraph', paragraph: { rich_text: [{ text: { content: long } }] } }], 'children')
+    const runs = out[0].paragraph.rich_text.map((r) => r.text.content)
+    assert.ok(runs.every((run) => run.length <= 2000), 'every run is within the limit')
+    assert.equal(runs.join(''), long)
+  })
+
+  it('splits on code points, so a surrogate pair is never cut in half', () => {
+    const long = '😀'.repeat(1500)
+    const out = notionBlocks([{ type: 'paragraph', paragraph: { rich_text: [{ text: { content: long } }] } }], 'children')
+    const runs = out[0].paragraph.rich_text.map((r) => r.text.content)
+    assert.ok(runs.every((run) => run.length <= 2000), 'every run is within the limit')
+    assert.equal(runs.join(''), long)
+  })
 })
