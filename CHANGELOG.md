@@ -7,6 +7,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- Reads: `notion_read_page` reads nested children of to_do, column, and toggle-heading blocks; a page over the block cap
+  returns `nextAfterBlockId` and continues with `afterBlockId`; a block whose children were cut is flagged
+  `childrenTruncated`. File properties, unique ids, and unknown property types read as values, not raw JSON.
+- Search and query: `notion_search` pages with `startCursor`; `notion_query_database` returns 100 rows per call by default.
+- Writes: a failed child append reports the page or the blocks already written and says not to repeat them; a plain
+  `rich_text` string is converted; a run over 2000 characters is split; relation, people, and `start → end` date values
+  are converted; formula, rollup, and created or edited properties are refused as read-only; a page-parent title given as a
+  string is converted; an option or property refused by a cached schema triggers one fresh schema read.
+- Errors: a missing token says to tell the user to add it under Settings and stop; a 404 suggests the database tools; a 429
+  says to wait before retrying.
+- The agent announcement forbids reading the token file, calling the API directly, asking for the token in chat, and project
+  Notion scripts; it states the limits of search, query, read, and expiring file URLs.
 - The agent announcement names all seven `notion_*` tools (it omitted `notion_get_database`) and tells the agent to use them
   for every Notion task, not another Notion tool such as a claude.ai connector, and to report a failed `notion_*` call
   instead of falling back. The text moved to `src/guidance.ts`, and `src/index.ts` still re-exports `NOTION_GUIDANCE`.

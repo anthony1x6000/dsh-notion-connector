@@ -34,18 +34,33 @@ const KEYED_TYPES = new Set([
   'title', 'rich_text', 'select', 'status', 'multi_select', 'number', 'checkbox', 'url', 'email', 'phone_number', 'date',
 ])
 
+/** Property types Notion computes; a write to one is refused by name. */
+const READ_ONLY_TYPES = new Set([
+  'formula', 'rollup', 'created_time', 'created_by', 'last_edited_time', 'last_edited_by', 'unique_id', 'verification',
+])
+
 /** Schema reads are cached briefly so a batch of writes to one database costs one lookup. */
 const SCHEMA_TTL_MS = 60_000
 const schemaCache = new Map<string, { at: number; schema: DatabaseSchema }>()
 
-/** Read a database's property schema, cached for a minute. */
-export async function databaseSchema(databaseId: string, call: typeof notionCall = notionCall): Promise<DatabaseSchema> {
+/** Read a database's property schema, cached for a minute (`fresh` skips the cache). */
+export async function databaseSchema(
+  databaseId: string,
+  call: typeof notionCall = notionCall,
+  fresh = false,
+): Promise<DatabaseSchema> {
   const id = normalizeId(databaseId)
   const hit = schemaCache.get(id)
-  if (hit !== undefined && Date.now() - hit.at < SCHEMA_TTL_MS) return hit.schema
+  if (!fresh && hit !== undefined && Date.now() - hit.at < SCHEMA_TTL_MS) return hit.schema
   const schema = describeDatabase(await call('GET', `/v1/databases/${encodeURIComponent(id)}`)).properties
   schemaCache.set(id, { at: Date.now(), schema })
   return schema
+}
+
+/** Ids from a plain string or an array of strings, or null when the value is not that. */
+function plainIds(value: unknown): string[] | null {
+  const list = Array.isArray(value) ? value : [value]
+  return list.every((v) => typeof v === 'string') ? (list as string[]) : null
 }
 
 /** Human list of the real properties, for error messages. */
@@ -61,6 +76,10 @@ function richText(value: string) {
 /** Coerce one plain value to the native shape for its property type, or refuse it by name. */
 function normalizeValue(name: string, prop: PropertySchema, value: unknown): unknown {
   if (value === null || value === undefined) return value
+
+  if (READ_ONLY_TYPES.has(prop.type)) {
+    throw new NotionError(`"${name}" is a ${prop.type} property, which Notion computes: it is read-only and cannot be written.`)
+  }
 
   if (typeof value === 'object' && !Array.isArray(value)) {
     const keys = Object.keys(value as object)
@@ -97,9 +116,21 @@ function normalizeValue(name: string, prop: PropertySchema, value: unknown): unk
     case 'checkbox':
       if (typeof value !== 'boolean') throw new NotionError(`${name} is a checkbox property: send true or false.`)
       return { checkbox: value }
-    case 'date':
+    case 'date': {
       if (typeof value !== 'string') throw new NotionError(`${name} is a date property: send an ISO date string.`)
-      return { date: { start: value } }
+      const [start, end] = value.split(' → ').map((part) => part.trim())
+      return end ? { date: { start, end } } : { date: { start } }
+    }
+    case 'relation': {
+      const ids = plainIds(value)
+      if (ids === null) throw new NotionError(`"${name}" is a relation property: send a page id or an array of page ids.`)
+      return { relation: ids.map((id) => ({ id: normalizeId(id) })) }
+    }
+    case 'people': {
+      const ids = plainIds(value)
+      if (ids === null) throw new NotionError(`"${name}" is a people property: send a user id or an array of user ids.`)
+      return { people: ids.map((id) => ({ object: 'user', id })) }
+    }
     case 'url':
     case 'email':
     case 'phone_number':
@@ -116,6 +147,30 @@ function requireOption(name: string, prop: PropertySchema, option: string): void
   throw new NotionError(
     `"${option}" is not an option of ${name}. Options: ${prop.options.join(', ') || '(none)'}.`,
   )
+}
+
+/** A page under a page parent has only a title, and a plain string there becomes a title array. */
+export function normalizePageProperties(properties: Record<string, unknown>): Record<string, unknown> {
+  const title = properties.title
+  if (typeof title !== 'string') return properties
+  return { ...properties, title: { title: [{ text: { content: title } }] } }
+}
+
+/**
+ * Normalize against a database schema. An option or property refused by the cached schema may be new, so the schema is
+ * read again once before the write is refused.
+ */
+export async function normalizeForDatabase(
+  databaseId: string,
+  properties: Record<string, unknown>,
+  call: typeof notionCall = notionCall,
+): Promise<Record<string, unknown>> {
+  try {
+    return normalizeProperties(await databaseSchema(databaseId, call), properties)
+  } catch (error) {
+    if (!(error instanceof NotionError) || !/is not an option of|Unknown property/.test(error.message)) throw error
+    return normalizeProperties(await databaseSchema(databaseId, call, true), properties)
+  }
 }
 
 /**
