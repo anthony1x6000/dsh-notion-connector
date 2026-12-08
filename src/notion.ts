@@ -366,6 +366,46 @@ export function simplifyProperties(props: any): Record<string, unknown> {
   return out
 }
 
+/** Related-page lookups one read or query may make, so a single call cannot flood Notion. */
+export const RELATION_LOOKUP_CAP = 25
+
+/** Title of a page object, from its title property whatever it is named. */
+function titleOf(page: any): string {
+  const titleProp = Object.values(page?.properties ?? {}).find((p: any) => p?.type === 'title')
+  return titleProp ? plainText((titleProp as any).title) : ''
+}
+
+/**
+ * Simplified properties, with each relation entry carrying its related page's title while `budget` lasts. A lookup that
+ * fails keeps the bare id.
+ */
+export async function resolveProperties(
+  props: any,
+  call: NotionCaller = notionCall,
+  budget = { left: RELATION_LOOKUP_CAP },
+): Promise<Record<string, unknown>> {
+  const out = simplifyProperties(props)
+  for (const [key, raw] of Object.entries(props ?? {})) {
+    const prop = raw as any
+    if (prop?.type !== 'relation') continue
+    const entries: Record<string, unknown>[] = []
+    for (const rel of prop.relation ?? []) {
+      const entry: Record<string, unknown> = { id: rel.id }
+      if (budget.left > 0) {
+        budget.left -= 1
+        try {
+          entry.title = titleOf(await call('GET', `/v1/pages/${encodeURIComponent(normalizeId(rel.id))}`))
+        } catch {
+          // keep the bare id
+        }
+      }
+      entries.push(entry)
+    }
+    out[key] = entries
+  }
+  return out
+}
+
 /** Compact one /v1/search result. */
 export function trimSearchResult(r: any): Record<string, unknown> {
   let title = ''
@@ -552,7 +592,7 @@ export async function readPage(
     id: page.id,
     url: page.url ?? null,
     title: titleProp ? plainText((titleProp as any).title) : '',
-    properties: simplifyProperties(page.properties),
+    properties: await resolveProperties(page.properties, call),
   }
   if (includeChildren) {
     const { items, truncated, nextAfterBlockId } = await readTopLevel(pageId, depth, BLOCK_CAP, call, afterBlockId)
@@ -650,15 +690,16 @@ export async function queryDatabase(args: any, call: NotionCaller = notionCall):
     `/v1/databases/${encodeURIComponent(normalizeId(args.databaseId))}/query`,
     body,
   )
+  const budget = { left: RELATION_LOOKUP_CAP }
+  const results: Record<string, unknown>[] = []
+  for (const r of res.results ?? []) {
+    results.push({ id: r.id, url: r.url ?? null, properties: await resolveProperties(r.properties, call, budget) })
+  }
   return {
     ok: true,
-    count: (res.results ?? []).length,
+    count: results.length,
     hasMore: res.has_more === true,
     nextCursor: res.has_more === true ? res.next_cursor : null,
-    results: (res.results ?? []).map((r: any) => ({
-      id: r.id,
-      url: r.url ?? null,
-      properties: simplifyProperties(r.properties),
-    })),
+    results,
   }
 }

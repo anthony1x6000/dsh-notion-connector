@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- Relations: `notion_read_page` and `notion_query_database` give each related page's title alongside its id, looking up at
+  most 25 related pages per call; a page that cannot be read keeps its bare id.
 - Reads: `notion_read_page` reads nested children of to_do, column, and toggle-heading blocks; a page over the block cap
   returns `nextAfterBlockId` and continues with `afterBlockId`; a block whose children were cut is flagged
   `childrenTruncated`. File properties, unique ids, and unknown property types read as values, not raw JSON.
