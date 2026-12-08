@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- `notion_search` titles a database row from its title property whatever that property is named. It used to fall back to
+  the page id, so search results showed a UUID as the title.
+- `notion_create_page` and `notion_append_blocks` refuse a typed block with no payload (`{"type":"heading_2"}`) with its
+  index and the missing key, instead of sending it and getting a Notion 400.
+- `children` (create and append) and `sorts` advertise an array of objects, not an untyped value, so models send the shape
+  Notion accepts. JSON text is still accepted and parsed.
 - `type: 'json'` tool arguments are parsed and shape-checked before the request leaves the plugin. The harness renders that
   parameter type as an annotation-only schema, so a model may send JSON text; forwarding it verbatim made Notion answer
   `Couldn't find editable properties for these identifiers: 0,1,2,...`. A malformed or wrongly shaped value now fails with

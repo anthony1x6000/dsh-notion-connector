@@ -8,6 +8,7 @@ import {
   normalizeId,
   plainText,
   readPage,
+  trimSearchResult,
 } from '../src/notion.ts'
 
 /** Fake API client that records every call and answers from `handler`. */
@@ -130,6 +131,32 @@ describe('readPage title', () => {
     const read = await readPage('page-1', false, 0, call)
     assert.equal(read.page.title, 'Row title')
     assert.equal(read.page.properties.Status, 'Done')
+  })
+})
+
+describe('trimSearchResult title', () => {
+  it('reads the title of a database row from its title property, whatever it is named', () => {
+    const row = {
+      object: 'page',
+      id: 'row-1',
+      url: 'https://notion.so/row-1',
+      parent: { type: 'database_id', database_id: 'db-1' },
+      properties: {
+        Name: { type: 'title', title: [text('Launch pad')] },
+        Status: { type: 'select', select: { name: 'Done' } },
+      },
+    }
+    assert.equal(trimSearchResult(row).title, 'Launch pad')
+  })
+
+  it('reads the title of a database from its title array', () => {
+    const db = { object: 'database', id: 'db-1', title: [text('Combat — Features')] }
+    assert.equal(trimSearchResult(db).title, 'Combat — Features')
+  })
+
+  it('falls back to the id only when a page has no title property at all', () => {
+    const untitled = { object: 'page', id: 'p-9', properties: {} }
+    assert.equal(trimSearchResult(untitled).title, 'p-9')
   })
 })
 

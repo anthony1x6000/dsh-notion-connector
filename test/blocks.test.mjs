@@ -43,6 +43,18 @@ describe('notionBlocks', () => {
     assert.throws(() => notionBlocks([{ object: 'block', rich_text: [] }], 'children'), NotionError)
   })
 
+  it('refuses a typed block that has no payload, naming the index and the missing key', () => {
+    assert.throws(
+      () => notionBlocks([heading, { type: 'heading_2' }], 'children'),
+      (error) => {
+        assert.ok(error instanceof NotionError)
+        assert.match(error.message, /children\[1\]/)
+        assert.match(error.message, /no "heading_2" payload/)
+        return true
+      },
+    )
+  })
+
   it('refuses a non-object entry and names the index', () => {
     assert.throws(
       () => notionBlocks([heading, 'heading_2'], 'children'),

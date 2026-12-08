@@ -12,6 +12,7 @@ import {
   appendBlocks,
   createPage,
   friendlyNotionError,
+  JSON_ARRAY_PARAM,
   jsonArg,
   notionBlocks,
   notionCall,
@@ -89,7 +90,10 @@ export function notionQueryDatabaseTool() {
     parameters: {
       databaseId: { type: 'string', required: true, description: 'Database id or URL' },
       filter: { type: 'json', description: 'Filter (native Notion filter object, e.g. {"property":"Status","select":{"equals":"In progress"}})' },
-      sorts: { type: 'json', description: 'Sort array (native Notion sorts)' },
+      sorts: {
+        ...JSON_ARRAY_PARAM,
+        description: 'Sort array of native Notion sorts, e.g. [{"timestamp":"last_edited_time","direction":"descending"}]',
+      },
       pageSize: { type: 'integer', description: 'Entries per page, default 20, max 100' },
       startCursor: { type: 'string', description: 'Paging cursor (nextCursor from the previous result)' },
     },
@@ -115,7 +119,10 @@ export function notionCreatePageTool() {
       parentType: { type: 'string', enum: ['page', 'database'], required: true, description: 'Parent object type' },
       parentId: { type: 'string', required: true, description: 'Parent page or database id / URL' },
       properties: { type: 'json', description: 'Page properties, e.g. {"Name": {"title": [{"text": {"content": "Title"}}]}}' },
-      children: { type: 'json', description: 'Content block array (native Notion block objects)' },
+      children: {
+        ...JSON_ARRAY_PARAM,
+        description: 'Content block array of native Notion block objects, e.g. [{"type":"paragraph","paragraph":{"rich_text":[{"text":{"content":"Hi"}}]}}]',
+      },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     timeoutMs: 60_000,
@@ -162,7 +169,11 @@ export function notionAppendBlocksTool() {
       'Triggers: append Notion content, add content to a Notion page.',
     parameters: {
       blockId: { type: 'string', required: true, description: 'Target page/block id or URL' },
-      children: { type: 'json', required: true, description: 'Blocks to append (native Notion structure)' },
+      children: {
+        ...JSON_ARRAY_PARAM,
+        required: true,
+        description: 'Blocks to append: a JSON array of native Notion block objects, e.g. [{"type":"paragraph","paragraph":{"rich_text":[...]}}]',
+      },
       after: { type: 'string', description: 'Insert after this block' },
     },
     output: { schema: { type: 'json' }, render: renderJson },

@@ -105,6 +105,17 @@ export function jsonArg<T = unknown>(value: unknown, name: string, kind: JsonArg
   return parsed as T
 }
 
+/**
+ * Advertised schema for a JSON array argument (`children`, `sorts`). Models see the array of objects Notion wants;
+ * JSON text stays accepted because jsonArg parses it. A bare object is refused by the harness, not forwarded.
+ */
+export const JSON_ARRAY_PARAM = {
+  oneOf: [
+    { type: 'array', items: { type: 'object', additionalProperties: true } },
+    { type: 'string' },
+  ],
+} as const
+
 /** Envelope keys every block object carries; anything else object-valued is the block's payload. */
 const BLOCK_ENVELOPE = new Set(['object', 'type', 'children', 'has_children'])
 
@@ -134,6 +145,11 @@ export function notionBlocks(children: unknown[], name: string): any[] {
       if (payloads.length > 0 && !payloads.includes(type)) {
         throw new NotionError(
           `${name}[${index}] has type "${type}" but its payload key is "${payloads[0]}". The payload key must match the type, e.g. {"type":"${type}","${type}":{...}}.`,
+        )
+      }
+      if (!Object.hasOwn(block, type)) {
+        throw new NotionError(
+          `${name}[${index}] has type "${type}" but no "${type}" payload. Add it, e.g. {"type":"${type}","${type}":{...}}.`,
         )
       }
       return { ...block, object: 'block', type }
@@ -312,8 +328,9 @@ export function simplifyProperties(props: any): Record<string, unknown> {
 export function trimSearchResult(r: any): Record<string, unknown> {
   let title = ''
   if (r.object === 'database') title = plainText(r.title)
-  else if (r.properties !== null && r.properties !== undefined && r.properties.title !== undefined) {
-    title = plainText(r.properties.title.title)
+  else {
+    const titleProp = Object.values(r.properties ?? {}).find((p: any) => p?.type === 'title')
+    title = titleProp ? plainText((titleProp as any).title) : ''
   }
   return {
     id: r.id,
