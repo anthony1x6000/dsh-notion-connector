@@ -27,9 +27,9 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: lib/ matches the committed bundle
-        run: git diff --exit-code -- lib
       - uses: actions/upload-artifact@v4
         with:
           name: lib
           path: lib
+      - name: lib/ matches the committed bundle
+        run: git diff --exit-code -- lib
