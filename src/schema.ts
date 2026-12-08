@@ -1,0 +1,136 @@
+/**
+ * Database schema reading and property-value normalization. Models guess
+ * property shapes; this checks them against the real database before the
+ * write, coerces plain values to the native shape, and names the real
+ * properties and options when a guess is wrong.
+ */
+
+import { NotionError, notionCall, normalizeId, plainText } from './notion.ts'
+
+/** One property as the agent needs to see it. */
+export interface PropertySchema {
+  type: string
+  options?: string[]
+}
+
+/** Property name → schema, for one database. */
+export type DatabaseSchema = Record<string, PropertySchema>
+
+/** Compact a `GET /v1/databases/{id}` response to what an agent writes against. */
+export function describeDatabase(db: any) {
+  const properties: DatabaseSchema = {}
+  for (const [name, raw] of Object.entries(db.properties ?? {})) {
+    const prop = raw as any
+    const options = prop[prop.type]?.options
+    properties[name] = Array.isArray(options)
+      ? { type: prop.type, options: options.map((o: any) => o.name) }
+      : { type: prop.type }
+  }
+  return { id: db.id, title: plainText(db.title), properties }
+}
+
+/** Property types whose native value is a single keyed object (`{ select: {...} }`). */
+const KEYED_TYPES = new Set([
+  'title', 'rich_text', 'select', 'status', 'multi_select', 'number', 'checkbox', 'url', 'email', 'phone_number', 'date',
+])
+
+/** Schema reads are cached briefly so a batch of writes to one database costs one lookup. */
+const SCHEMA_TTL_MS = 60_000
+const schemaCache = new Map<string, { at: number; schema: DatabaseSchema }>()
+
+/** Read a database's property schema, cached for a minute. */
+export async function databaseSchema(databaseId: string, call: typeof notionCall = notionCall): Promise<DatabaseSchema> {
+  const id = normalizeId(databaseId)
+  const hit = schemaCache.get(id)
+  if (hit !== undefined && Date.now() - hit.at < SCHEMA_TTL_MS) return hit.schema
+  const schema = describeDatabase(await call('GET', `/v1/databases/${encodeURIComponent(id)}`)).properties
+  schemaCache.set(id, { at: Date.now(), schema })
+  return schema
+}
+
+/** Human list of the real properties, for error messages. */
+function listProperties(schema: DatabaseSchema): string {
+  return Object.entries(schema).map(([name, prop]) => `${name} (${prop.type})`).join(', ')
+}
+
+/** Plain-text rich_text / title value. */
+function richText(value: string) {
+  return [{ text: { content: value } }]
+}
+
+/** Coerce one plain value to the native shape for its property type, or refuse it by name. */
+function normalizeValue(name: string, prop: PropertySchema, value: unknown): unknown {
+  if (value === null || value === undefined) return value
+
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const keys = Object.keys(value as object)
+    const foreign = keys.find((key) => KEYED_TYPES.has(key) && key !== prop.type)
+    if (foreign !== undefined) {
+      throw new NotionError(
+        `"${name}" is a ${prop.type} property, not ${foreign}. Send {"${prop.type}": ...} or a plain value.`,
+      )
+    }
+    return value
+  }
+
+  switch (prop.type) {
+    case 'title':
+    case 'rich_text':
+      if (typeof value !== 'string') throw new NotionError(`"${name}" is a ${prop.type} property: send a string.`)
+      return { [prop.type]: richText(value) }
+    case 'select':
+    case 'status':
+      if (typeof value !== 'string') throw new NotionError(`"${name}" is a ${prop.type} property: send an option name.`)
+      requireOption(name, prop, value)
+      return { [prop.type]: { name: value } }
+    case 'multi_select': {
+      const names = Array.isArray(value) ? value : [value]
+      if (!names.every((v) => typeof v === 'string')) {
+        throw new NotionError(`"${name}" is a multi_select property: send an array of option names.`)
+      }
+      for (const option of names) requireOption(name, prop, option as string)
+      return { multi_select: (names as string[]).map((n) => ({ name: n })) }
+    }
+    case 'number':
+      if (typeof value !== 'number') throw new NotionError(`${name} is a number property: send a JSON number.`)
+      return { number: value }
+    case 'checkbox':
+      if (typeof value !== 'boolean') throw new NotionError(`${name} is a checkbox property: send true or false.`)
+      return { checkbox: value }
+    case 'date':
+      if (typeof value !== 'string') throw new NotionError(`${name} is a date property: send an ISO date string.`)
+      return { date: { start: value } }
+    case 'url':
+    case 'email':
+    case 'phone_number':
+      if (typeof value !== 'string') throw new NotionError(`${name} is a ${prop.type} property: send a string.`)
+      return { [prop.type]: value }
+    default:
+      return value
+  }
+}
+
+/** Refuse a select/status name that the database does not define. */
+function requireOption(name: string, prop: PropertySchema, option: string): void {
+  if (prop.options === undefined || prop.options.includes(option)) return
+  throw new NotionError(
+    `"${option}" is not an option of ${name}. Options: ${prop.options.join(', ') || '(none)'}.`,
+  )
+}
+
+/**
+ * Check and normalize one page's property map against its database schema.
+ * A null schema (the parent is not a database) passes the map through.
+ */
+export function normalizeProperties(schema: DatabaseSchema | null, properties: Record<string, unknown>): Record<string, unknown> {
+  if (schema === null) return properties
+  const out: Record<string, unknown> = {}
+  for (const [name, value] of Object.entries(properties)) {
+    const prop = schema[name]
+    if (prop === undefined) {
+      throw new NotionError(`Unknown property "${name}". Available properties: ${listProperties(schema)}.`)
+    }
+    out[name] = normalizeValue(name, prop, value)
+  }
+  return out
+}

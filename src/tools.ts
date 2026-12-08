@@ -22,6 +22,7 @@ import {
   simplifyProperties,
   trimSearchResult,
 } from './notion.ts'
+import { databaseSchema, describeDatabase, normalizeProperties } from './schema.ts'
 
 /** One text content block (the only render shape these tools emit). */
 function text(value: string): ContentBlock[] {
@@ -81,6 +82,24 @@ export function notionReadPageTool() {
   })
 }
 
+/** The database schema tool: the property names and types a write must use. */
+export function notionGetDatabaseTool() {
+  return defineTool({
+    name: 'notion_get_database',
+    description: 'Read a Notion database schema: its property names, types and select/status options. Call it before writing rows, so property names and values match the database.' +
+      'Triggers: Notion database schema, database properties.',
+    parameters: {
+      databaseId: { type: 'string', required: true, description: 'Database id or URL' },
+    },
+    output: { schema: { type: 'json' }, render: renderJson },
+    timeoutMs: 60_000,
+    async execute(args) {
+      const db = await notionCall('GET', `/v1/databases/${normalizeId(args.databaseId)}`)
+      return { ok: true, ...describeDatabase(db) }
+    },
+  })
+}
+
 /** The database query tool. */
 export function notionQueryDatabaseTool() {
   return defineTool({
@@ -113,12 +132,12 @@ export function notionQueryDatabaseTool() {
 export function notionCreatePageTool() {
   return defineTool({
     name: 'notion_create_page',
-    description: 'Create a page in Notion. properties and children use the native Notion structures (see https://developers.notion.com/reference/post-page).' +
+    description: 'Create a page in Notion. For a database parent, call notion_get_database first: property names must match the schema. Plain values are converted (string → title/rich_text/select, number, boolean, string array → multi_select, date string); native values like {"rich_text":[...]} also work. children use the native block structures.' +
       'Triggers: create Notion page, write to Notion, save to Notion.',
     parameters: {
       parentType: { type: 'string', enum: ['page', 'database'], required: true, description: 'Parent object type' },
       parentId: { type: 'string', required: true, description: 'Parent page or database id / URL' },
-      properties: { type: 'json', description: 'Page properties, e.g. {"Name": {"title": [{"text": {"content": "Title"}}]}}' },
+      properties: { type: 'json', description: 'Page properties, e.g. {"Name": "Title", "Status": "In progress"}' },
       children: {
         ...JSON_ARRAY_PARAM,
         description: 'Content block array of native Notion block objects, e.g. [{"type":"paragraph","paragraph":{"rich_text":[{"text":{"content":"Hi"}}]}}]',
@@ -127,9 +146,10 @@ export function notionCreatePageTool() {
     output: { schema: { type: 'json' }, render: renderJson },
     timeoutMs: 60_000,
     async execute(args) {
+      const schema = args.parentType === 'database' ? await databaseSchema(args.parentId) : null
       return createPage(
         { type: args.parentType, id: args.parentId },
-        jsonArg(args.properties, 'properties', 'object') ?? {},
+        normalizeProperties(schema, jsonArg<Record<string, unknown>>(args.properties, 'properties', 'object') ?? {}),
         notionBlocks(jsonArg<any[]>(args.children, 'children', 'array') ?? [], 'children'),
       )
     },
@@ -151,10 +171,14 @@ export function notionUpdatePageTool() {
     timeoutMs: 60_000,
     async execute(args) {
       const body: any = {}
-      const properties = jsonArg(args.properties, 'properties', 'object')
-      if (properties !== undefined) body.properties = properties
+      const properties = jsonArg<Record<string, unknown>>(args.properties, 'properties', 'object')
+      if (properties !== undefined) {
+        const page = await notionCall('GET', `/v1/pages/${normalizeId(args.pageId)}`)
+        const databaseId = page.parent?.type === 'database_id' ? page.parent.database_id : undefined
+        body.properties = normalizeProperties(databaseId ? await databaseSchema(databaseId) : null, properties)
+      }
       if (typeof args.archived === 'boolean') body.archived = args.archived
-      if (Object.keys(body).length === 0) throw new Error('provide properties or archived')
+      if (Object.keys(body).length === 0) throw new NotionError('provide properties or archived')
       const res = await notionCall('PATCH', `/v1/pages/${normalizeId(args.pageId)}`, body)
       return { ok: true, id: res.id, url: res.url, archived: res.archived === true }
     },
@@ -191,6 +215,7 @@ export function notionTools() {
   return [
     notionSearchTool(),
     notionReadPageTool(),
+    notionGetDatabaseTool(),
     notionQueryDatabaseTool(),
     notionCreatePageTool(),
     notionUpdatePageTool(),
