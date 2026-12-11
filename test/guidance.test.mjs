@@ -50,4 +50,15 @@ describe('NOTION_GUIDANCE', () => {
   it('warns that Notion-hosted file URLs expire', () => {
     assert.match(NOTION_GUIDANCE, /file URLs expire/i)
   })
+
+  it('tells the agent to read properties first and leave the body out unless it is needed', () => {
+    assert.match(NOTION_GUIDANCE, /properties first/i)
+    assert.match(NOTION_GUIDANCE, /includeChildren=false/i)
+    assert.match(NOTION_GUIDANCE, /unless (the )?body (is )?needed/i)
+  })
+
+  it('forbids re-reading a page that is already in context', () => {
+    assert.match(NOTION_GUIDANCE, /no re-read/i)
+    assert.match(NOTION_GUIDANCE, /never re-read a page already in context/i)
+  })
 })

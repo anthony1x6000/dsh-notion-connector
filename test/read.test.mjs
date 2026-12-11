@@ -86,6 +86,20 @@ describe('readPage nested blocks', () => {
   })
 })
 
+describe('readPage properties-first default', () => {
+  it('reads properties only when includeChildren is omitted', async () => {
+    const call = fakeCall(() => ({ id: 'page-1', url: 'https://notion.so/page-1', properties: {} }))
+    const read = await readPage('page-1', undefined, 0, call)
+    assert.equal(read.page.blocks, undefined)
+    assert.deepEqual(call.calls.map((c) => c.path), ['/v1/pages/page-1'])
+  })
+
+  it('reads the body when includeChildren is true', async () => {
+    const read = await readPage('page-1', true, 0, fakeCall(childrenHandler(3)))
+    assert.equal(read.page.blocks.length, 3)
+  })
+})
+
 describe('searchWorkspace', () => {
   it('passes startCursor through and returns nextCursor when there are more results', async () => {
     const call = fakeCall(() => ({ results: [{ id: 'p1', object: 'page', properties: {} }], has_more: true, next_cursor: 'next-1' }))
