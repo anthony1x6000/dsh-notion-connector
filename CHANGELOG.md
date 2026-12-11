@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Changed
+
+- `notion_read_page` is properties-first: `includeChildren` defaults to false, so a read returns the title and properties
+  without the body unless the caller passes `includeChildren: true`. Repeated full-body reads had carried 13.6M tokens over
+  10 pages (24 reads).
+- The agent announcement states the same rule and forbids re-reading a page already in context.
+
 ### Fixed
 
 - Relations: `notion_read_page` and `notion_query_database` give each related page's title alongside its id, looking up at

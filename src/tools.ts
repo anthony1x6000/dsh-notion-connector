@@ -58,12 +58,15 @@ export function notionSearchTool() {
 export function notionReadPageTool() {
   return defineTool({
     name: 'notion_read_page',
-    description: 'Read a Notion page title, properties and content blocks. pageId accepts a page id (like 8ab3e1c2-xxxx-...) or a full page URL. ' +
+    description: 'Read a Notion page title and properties; pass includeChildren: true to also read the content blocks. pageId accepts a page id (like 8ab3e1c2-xxxx-...) or a full page URL. ' +
       'Reads up to 200 top-level blocks; when truncated is true, call again with afterBlockId set to nextAfterBlockId to read the rest. A block flagged childrenTruncated has more nested content than was read. ' +
       'Triggers: read Notion page, view Notion content.',
     parameters: {
       pageId: { type: 'string', required: true, description: 'Page id or full page URL' },
-      includeChildren: { type: 'boolean', description: 'Also read the content blocks (default true)' },
+      includeChildren: {
+        type: 'boolean',
+        description: 'Also fetch the content blocks (default false). Pass true only when the body text is needed; properties answer most questions.',
+      },
       depth: { type: 'integer', description: 'Nested block recursion depth, default 2, max 3' },
       afterBlockId: { type: 'string', description: 'nextAfterBlockId from a truncated read: continue after that block' },
     },
@@ -71,7 +74,7 @@ export function notionReadPageTool() {
     timeoutMs: 60_000,
     async execute(args) {
       const depth = args.depth === undefined ? 2 : Math.min(Math.max(args.depth, 0), 3)
-      return readPage(String(args.pageId), args.includeChildren !== false, depth, notionCall, args.afterBlockId)
+      return readPage(String(args.pageId), args.includeChildren, depth, notionCall, args.afterBlockId)
     },
   })
 }

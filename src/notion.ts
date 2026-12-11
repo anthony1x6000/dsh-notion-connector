@@ -575,10 +575,14 @@ async function readTopLevel(
   return { items: out, ...cut }
 }
 
-/** Read one page: metadata + simplified properties + (optional) content blocks. */
+/**
+ * Read one page: metadata + simplified properties + the content blocks only when `includeChildren` is true.
+ *
+ * Properties are the cheap half and answer most questions, so the body is off unless a caller asks for it.
+ */
 export async function readPage(
   pageIdRaw: string,
-  includeChildren: boolean,
+  includeChildren = false,
   depth: number,
   call: NotionCaller = notionCall,
   afterBlockId?: string,
