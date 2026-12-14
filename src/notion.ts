@@ -67,12 +67,12 @@ export class NotionError extends Error {
 export type JsonArgKind = 'object' | 'array'
 
 /**
- * Normalize one `type: 'json'` tool argument.
+ * Normalize one structured Notion argument.
  *
- * The harness projects that parameter type to an annotation-only schema, so a model may send the value itself or JSON
- * text. Notion answers a string with "Couldn't find editable properties for these identifiers: 0,1,2,...", and a bare
- * `JSON.parse` failure reaches the model as `Unexpected token`, so both cases are normalized here: parse the text,
- * check the shape, and name the parameter in the error.
+ * Tools advertise these arguments as JSON text in a string (see JSON_TEXT_PARAM), but native objects and arrays are
+ * still accepted. Notion answers a raw string with "Couldn't find editable properties for these identifiers: 0,1,2,...",
+ * and a bare `JSON.parse` failure reaches the model as `Unexpected token`, so both cases are normalized here: parse
+ * the text, check the shape, and name the parameter in the error.
  */
 export function jsonArg<T = unknown>(value: unknown, name: string, kind: JsonArgKind): T | undefined {
   if (value === undefined || value === null) return undefined
@@ -84,8 +84,11 @@ export function jsonArg<T = unknown>(value: unknown, name: string, kind: JsonArg
     try {
       parsed = JSON.parse(text)
     } catch {
+      const example = kind === 'array'
+        ? '[{"type":"paragraph","paragraph":{"rich_text":[{"text":{"content":"Hi"}}]}}]'
+        : '{"Name":{"title":[{"text":{"content":"Title"}}]}}'
       throw new NotionError(
-        `${name} is not valid JSON. Send the native Notion structure, for example {"Name":{"title":[{"text":{"content":"Title"}}]}}.`,
+        `${name} is not valid JSON. Send the Notion structure as JSON text in a string, for example ${example}.`,
       )
     }
   }
@@ -106,15 +109,14 @@ export function jsonArg<T = unknown>(value: unknown, name: string, kind: JsonArg
 }
 
 /**
- * Advertised schema for a JSON array argument (`children`, `sorts`). Models see the array of objects Notion wants;
- * JSON text stays accepted because jsonArg parses it. A bare object is refused by the harness, not forwarded.
+ * Advertised schema for every structured Notion argument (`children`, `properties`, `filter`, `sorts`).
+ *
+ * It is a string on purpose, not an inline array or object. A model that hand-writes a long block array inline can
+ * leave a JSON typo in the tool call's own arguments; the harness then rejects the call while parsing its arguments
+ * and the whole turn fails before the connector sees it. As a string, the same typo stays inside a valid tool
+ * argument and `jsonArg` reports it as a normal tool error the model can fix.
  */
-export const JSON_ARRAY_PARAM = {
-  oneOf: [
-    { type: 'array', items: { type: 'object', additionalProperties: true } },
-    { type: 'string' },
-  ],
-} as const
+export const JSON_TEXT_PARAM = { type: 'string' } as const
 
 /** Envelope keys every block object carries; anything else object-valued is the block's payload. */
 const BLOCK_ENVELOPE = new Set(['object', 'type', 'children', 'has_children'])

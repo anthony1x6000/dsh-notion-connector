@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { JSON_ARRAY_PARAM, NotionError, jsonArg } from '../src/notion.ts'
+import { JSON_TEXT_PARAM, NotionError, jsonArg } from '../src/notion.ts'
 
 /*
- * `type: 'json'` tool parameters project to an annotation-only schema, so a model may send either the value itself or
- * JSON text. Notion answers a string with "Couldn't find editable properties for these identifiers: 0,1,2,...", so
- * the connector has to parse and check the shape before the request goes out.
+ * Structured Notion arguments (children, properties, filter, sorts) are advertised as JSON text in a string. A model
+ * writing a long block array inline can leave a JSON typo in the tool call's own arguments, which fails the whole turn
+ * before the connector runs; as a string, the same typo reaches jsonArg and comes back as a fixable tool error.
+ * Notion also answers a raw string with "Couldn't find editable properties for these identifiers: 0,1,2,...", so the
+ * connector parses and shape-checks every structured argument before the request goes out.
  */
 
 describe('jsonArg object', () => {
@@ -56,16 +58,15 @@ describe('jsonArg object', () => {
   })
 })
 
-describe('JSON_ARRAY_PARAM', () => {
-  it('advertises a typed array of objects, so a model is shown the shape Notion wants', () => {
-    const [array] = JSON_ARRAY_PARAM.oneOf
-    assert.equal(array.type, 'array')
-    assert.equal(array.items.type, 'object')
+describe('JSON_TEXT_PARAM', () => {
+  it('advertises a string, so the model never writes the Notion structure inline in the tool call', () => {
+    assert.equal(JSON_TEXT_PARAM.type, 'string')
+    assert.equal('oneOf' in JSON_TEXT_PARAM, false)
   })
 
-  it('still accepts JSON text, which jsonArg parses', () => {
-    const [, text] = JSON_ARRAY_PARAM.oneOf
-    assert.equal(text.type, 'string')
+  it('has no inline array or object alternative that could produce invalid tool-call JSON', () => {
+    assert.equal('oneOf' in JSON_TEXT_PARAM, false)
+    assert.equal('type' in JSON_TEXT_PARAM && JSON_TEXT_PARAM.type === 'array', false)
   })
 })
 
@@ -92,6 +93,14 @@ describe('jsonArg array', () => {
     assert.throws(
       () => jsonArg('[{,}]', 'children', 'array'),
       (error) => error instanceof NotionError && /children/.test(error.message),
+    )
+  })
+
+  it('reports a block typo inside children JSON text as a NotionError, so the turn can continue', () => {
+    const text = '[{"object", "type": "bulleted_list_item"}]'
+    assert.throws(
+      () => jsonArg(text, 'children', 'array'),
+      (error) => error instanceof NotionError && /children/.test(error.message) && /JSON/.test(error.message),
     )
   })
 })

@@ -14,6 +14,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- Structured arguments (`children`, `properties`, `filter`, `sorts`) are advertised as JSON text in a string, not as
+  inline arrays or objects. A model that hand-wrote a long `children` block array inline could leave a JSON typo in the
+  tool call's own arguments, which the harness rejects while parsing the call and ends the whole turn before the
+  connector runs (seen in session ab9cce6c). The typo now stays inside the string, where `jsonArg` reports it as a normal
+  tool error the model can fix. Native objects and arrays are still accepted by `jsonArg`.
 - Relations: `notion_read_page` and `notion_query_database` give each related page's title alongside its id, looking up at
   most 25 related pages per call; a page that cannot be read keeps its bare id.
 - Reads: `notion_read_page` reads nested children of to_do, column, and toggle-heading blocks; a page over the block cap

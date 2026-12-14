@@ -12,7 +12,7 @@ import {
   appendBlocks,
   createPage,
   friendlyNotionError,
-  JSON_ARRAY_PARAM,
+  JSON_TEXT_PARAM,
   jsonArg,
   notionBlocks,
   notionCall,
@@ -105,10 +105,13 @@ export function notionQueryDatabaseTool() {
       'Triggers: query Notion database, database entries.',
     parameters: {
       databaseId: { type: 'string', required: true, description: 'Database id or URL' },
-      filter: { type: 'json', description: 'Filter (native Notion filter object, e.g. {"property":"Status","select":{"equals":"In progress"}})' },
+      filter: {
+        ...JSON_TEXT_PARAM,
+        description: 'JSON text in a string (not an inline object) encoding the native Notion filter, e.g. {"property":"Status","select":{"equals":"In progress"}}',
+      },
       sorts: {
-        ...JSON_ARRAY_PARAM,
-        description: 'Sort array of native Notion sorts, e.g. [{"timestamp":"last_edited_time","direction":"descending"}]',
+        ...JSON_TEXT_PARAM,
+        description: 'JSON text in a string (not an inline array) encoding the native Notion sort array, e.g. [{"timestamp":"last_edited_time","direction":"descending"}]',
       },
       pageSize: { type: 'integer', description: 'Entries per call, default 100, max 100' },
       startCursor: { type: 'string', description: 'Paging cursor (nextCursor from the previous result)' },
@@ -134,10 +137,13 @@ export function notionCreatePageTool() {
     parameters: {
       parentType: { type: 'string', enum: ['page', 'database'], required: true, description: 'Parent object type' },
       parentId: { type: 'string', required: true, description: 'Parent page or database id / URL' },
-      properties: { type: 'json', description: 'Page properties, e.g. {"Name": "Title", "Status": "In progress"}' },
+      properties: {
+        ...JSON_TEXT_PARAM,
+        description: 'JSON text in a string (not an inline object) encoding the page properties map, e.g. {"Name": "Title", "Status": "In progress"}',
+      },
       children: {
-        ...JSON_ARRAY_PARAM,
-        description: 'Content block array of native Notion block objects, e.g. [{"type":"paragraph","paragraph":{"rich_text":[{"text":{"content":"Hi"}}]}}]',
+        ...JSON_TEXT_PARAM,
+        description: 'JSON text in a string (not an inline array) encoding the content block array of native Notion block objects, e.g. [{"type":"paragraph","paragraph":{"rich_text":[{"text":{"content":"Hi"}}]}}]',
       },
     },
     output: { schema: { type: 'json' }, render: renderJson },
@@ -164,7 +170,10 @@ export function notionUpdatePageTool() {
       'Triggers: update Notion page, change Notion properties.',
     parameters: {
       pageId: { type: 'string', required: true, description: 'Page id / URL' },
-      properties: { type: 'json', description: 'Properties to update (native Notion structure)' },
+      properties: {
+        ...JSON_TEXT_PARAM,
+        description: 'JSON text in a string (not an inline object) encoding the properties to update (native Notion structure)',
+      },
       archived: { type: 'boolean', description: 'true archives the page, false restores it' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
@@ -196,9 +205,9 @@ export function notionAppendBlocksTool() {
     parameters: {
       blockId: { type: 'string', required: true, description: 'Target page/block id or URL' },
       children: {
-        ...JSON_ARRAY_PARAM,
+        ...JSON_TEXT_PARAM,
         required: true,
-        description: 'Blocks to append: a JSON array of native Notion block objects, e.g. [{"type":"paragraph","paragraph":{"rich_text":[...]}}]',
+        description: 'JSON text in a string (not an inline array) encoding the blocks to append as an array of native Notion block objects, e.g. [{"type":"paragraph","paragraph":{"rich_text":[...]}}]',
       },
       after: { type: 'string', description: 'Insert after this block' },
     },

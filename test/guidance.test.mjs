@@ -61,4 +61,10 @@ describe('NOTION_GUIDANCE', () => {
     assert.match(NOTION_GUIDANCE, /no re-read/i)
     assert.match(NOTION_GUIDANCE, /never re-read a page already in context/i)
   })
+
+  it('tells the agent to pass structured arguments as JSON text in a string', () => {
+    assert.match(NOTION_GUIDANCE, /children, properties, filter and sorts/i)
+    assert.match(NOTION_GUIDANCE, /JSON text in a string/i)
+    assert.match(NOTION_GUIDANCE, /not an inline array or object/i)
+  })
 })
