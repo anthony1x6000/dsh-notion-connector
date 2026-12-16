@@ -16,6 +16,7 @@ const TOOL_NAMES = [
   'notion_create_page',
   'notion_update_page',
   'notion_append_blocks',
+  'notion_upload_file',
 ]
 
 describe('NOTION_GUIDANCE', () => {
@@ -49,6 +50,11 @@ describe('NOTION_GUIDANCE', () => {
 
   it('warns that Notion-hosted file URLs expire', () => {
     assert.match(NOTION_GUIDANCE, /file URLs expire/i)
+  })
+
+  it('tells the agent to upload local media with notion_upload_file and attach by file_upload id', () => {
+    assert.match(NOTION_GUIDANCE, /notion_upload_file/)
+    assert.match(NOTION_GUIDANCE, /file_upload/)
   })
 
   it('tells the agent to read properties first and leave the body out unless it is needed', () => {

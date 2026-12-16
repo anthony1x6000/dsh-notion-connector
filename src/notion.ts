@@ -8,8 +8,9 @@
  */
 
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 /** Notion REST base URL. */
 export const NOTION_API = 'https://api.notion.com'
@@ -200,8 +201,11 @@ function normalizeRichText(value: unknown): unknown {
 function finishBlock(block: Record<string, unknown>, type: string): Record<string, unknown> {
   const out: Record<string, unknown> = { ...block, object: 'block', type }
   const payload = block[type]
-  if (payload !== null && typeof payload === 'object' && 'rich_text' in payload) {
-    out[type] = { ...payload, rich_text: normalizeRichText((payload as Record<string, unknown>).rich_text) }
+  if (payload !== null && typeof payload === 'object' && !Array.isArray(payload)) {
+    const normalized: Record<string, unknown> = { ...payload }
+    if ('rich_text' in normalized) normalized.rich_text = normalizeRichText(normalized.rich_text)
+    if ('caption' in normalized) normalized.caption = normalizeRichText(normalized.caption)
+    out[type] = normalized
   }
   return out
 }
@@ -225,15 +229,23 @@ export async function notionRequest(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<any> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    'Notion-Version': NOTION_VERSION,
+  }
+  let payload: FormData | string | undefined
+  if (body instanceof FormData) {
+    // fetch sets the multipart boundary itself; an explicit Content-Type would drop it.
+    payload = body
+  } else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
+  }
   const response = await fetch(NOTION_API + path, {
     method,
     signal,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Notion-Version': NOTION_VERSION,
-      'Content-Type': 'application/json',
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers,
+    body: payload,
   })
   const text = await response.text()
   let data: any = null
@@ -708,4 +720,222 @@ export async function queryDatabase(args: any, call: NotionCaller = notionCall):
     nextCursor: res.has_more === true ? res.next_cursor : null,
     results,
   }
+}
+
+/** Media block types a Notion file upload can be attached as. */
+export type MediaBlockType = 'image' | 'video' | 'audio' | 'pdf' | 'file'
+
+/** Notion's single-part File Upload limit (files above it need multi-part mode). */
+export const SINGLE_PART_MAX_BYTES = 20 * 1024 * 1024
+
+/** Chunk size for multi-part uploads; Notion wants 5-20 MB parts, the last one may be smaller. */
+export const MULTIPART_PART_BYTES = 10 * 1024 * 1024
+
+/** File extensions accepted by Notion's File Upload API, mapped to their MIME types. */
+const CONTENT_TYPES: Record<string, string> = {
+  // Audio
+  aac: 'audio/aac', adts: 'audio/aac', mid: 'audio/midi', midi: 'audio/midi', mp3: 'audio/mpeg', mpga: 'audio/mpeg',
+  m4a: 'audio/mp4', m4b: 'audio/mp4', mp4: 'video/mp4', oga: 'audio/ogg', ogg: 'audio/ogg', opus: 'audio/opus',
+  wav: 'audio/wav', wma: 'audio/x-ms-wma', weba: 'audio/webm', flac: 'audio/x-flac',
+  // Documents
+  pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', json: 'application/json', js: 'application/javascript',
+  ts: 'application/typescript', tsx: 'application/typescript', py: 'text/x-python', doc: 'application/msword',
+  dot: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  dotx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.template', xls: 'application/vnd.ms-excel',
+  xlt: 'application/vnd.ms-excel', xla: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xltx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.template', ppt: 'application/vnd.ms-powerpoint',
+  pot: 'application/vnd.ms-powerpoint', pps: 'application/vnd.ms-powerpoint', ppa: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  potx: 'application/vnd.openxmlformats-officedocument.presentationml.template', rtf: 'application/rtf',
+  md: 'text/markdown', markdown: 'text/markdown', html: 'text/html', htm: 'text/html',
+  epub: 'application/epub+zip', xml: 'text/xml', css: 'text/css', odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation',
+  ics: 'text/calendar', yaml: 'text/yaml', yml: 'text/yaml', tsv: 'text/tab-separated-values', zip: 'application/zip',
+  gz: 'application/gzip', gzip: 'application/gzip', tar: 'application/x-tar', '7z': 'application/x-7z-compressed',
+  bz2: 'application/x-bzip2', rar: 'application/vnd.rar',
+  // Image
+  gif: 'image/gif', heic: 'image/heic', jpeg: 'image/jpeg', jpg: 'image/jpeg', png: 'image/png',
+  svg: 'image/svg+xml', tif: 'image/tiff', tiff: 'image/tiff', webp: 'image/webp', ico: 'image/vnd.microsoft.icon',
+  bmp: 'image/bmp', avif: 'image/avif', apng: 'image/apng',
+  // Video
+  amv: 'video/x-amv', asf: 'video/x-ms-asf', wmv: 'video/x-ms-asf', avi: 'video/x-msvideo', f4v: 'video/x-f4v',
+  flv: 'video/x-flv', m4v: 'video/mp4', webm: 'video/webm',
+  mov: 'video/quicktime', qt: 'video/quicktime', mpeg: 'video/mpeg', ogv: 'video/ogg', '3gp': 'video/3gpp',
+  '3g2': 'video/3gpp2',
+  // CAD and 3D
+  dwg: 'image/vnd.dwg', dxf: 'image/vnd.dxf', dwf: 'model/vnd.dwf',
+  rvt: 'application/vnd.autodesk.revit', rfa: 'application/vnd.autodesk.revit', fbx: 'application/vnd.autodesk.fbx',
+  '3dm': 'application/vnd.mcneel.3dm', step: 'model/step', stp: 'model/step', iges: 'model/iges', igs: 'model/iges',
+  stl: 'model/stl', obj: 'model/obj', '3mf': 'model/3mf', gltf: 'model/gltf+json', glb: 'model/gltf-binary',
+  dae: 'model/vnd.collada+xml', usdz: 'model/vnd.usdz+zip',
+}
+
+/** MIME type for an upload: explicit value, else by filename extension, else Notion's generic fallback. */
+export function contentTypeFor(filename: string, explicit?: string): string {
+  const override = explicit?.trim()
+  if (override !== undefined && override !== '') return override
+  const base = filename.split(/[\\/]/).pop() ?? filename
+  const dot = base.lastIndexOf('.')
+  if (dot <= 0 || dot === base.length - 1) return 'application/octet-stream'
+  return CONTENT_TYPES[base.slice(dot + 1).toLowerCase()] ?? 'application/octet-stream'
+}
+
+const MEDIA_BLOCK_TYPES = new Set<MediaBlockType>(['image', 'video', 'audio', 'pdf', 'file'])
+
+/** Block type for an uploaded file: explicit override, else from the MIME type. */
+export function mediaBlockTypeFor(contentType: string, filename: string, override?: string): MediaBlockType {
+  if (override !== undefined && override !== '') {
+    if (!MEDIA_BLOCK_TYPES.has(override as MediaBlockType)) {
+      throw new NotionError(`blockType must be one of image, video, audio, pdf, file, not "${override}".`)
+    }
+    return override as MediaBlockType
+  }
+  const type = contentType.toLowerCase() === 'application/octet-stream'
+    ? contentTypeFor(filename).toLowerCase()
+    : contentType.toLowerCase()
+  const extension = filename.toLowerCase().split('.').pop() ?? ''
+  if (type.startsWith('image/')) return 'image'
+  if (type.startsWith('video/') || extension === 'mkv' || extension === 'gifv') return 'video'
+  if (type.startsWith('audio/')) return 'audio'
+  if (type === 'application/pdf' || filename.toLowerCase().endsWith('.pdf')) return 'pdf'
+  return 'file'
+}
+
+/** Options shared by byte and file-path uploads. */
+export interface UploadOptions {
+  /** Name shown in Notion; defaults to the local file's basename. */
+  filename?: string
+  /** MIME type; inferred from the filename when omitted. */
+  contentType?: string
+  /** Page or block id/URL to append the uploaded file block to; upload only when omitted. */
+  blockId?: string
+  /** Override the inferred media block type. */
+  blockType?: string
+  /** Caption for the appended media block. */
+  caption?: string
+  /** Internal thresholds, mainly for tests. */
+  limits?: { singlePartMaxBytes?: number; partSizeBytes?: number }
+}
+
+/** Input to upload already-read bytes. */
+export interface UploadBytesInput extends UploadOptions {
+  data: Uint8Array
+  filename: string
+}
+
+/** Successful upload result, with attachment details or null when no target was given. */
+export type UploadResult = {
+  ok: true
+  fileUploadId: string
+  filename: string
+  contentType: string
+  size: number
+  status: string
+  attached: { blockId: string | null; blockType: MediaBlockType; targetId: string } | null
+}
+
+/** Build the multipart body Notion expects for one file or file part. */
+function uploadForm(filename: string, contentType: string, bytes: Uint8Array, partNumber?: number): FormData {
+  const form = new FormData()
+  // Cast: BlobPart's typed-array generic predates the generic Uint8Array signature used in TS 5.7.
+  form.append('file', new Blob([bytes as unknown as BlobPart], { type: contentType }), filename)
+  if (partNumber !== undefined) form.append('part_number', String(partNumber))
+  return form
+}
+
+/** Upload bytes through Notion's File Upload API, optionally appending the file to a page or block. */
+export async function uploadBytes(input: UploadBytesInput, call: NotionCaller = notionCall): Promise<UploadResult> {
+  const filename = input.filename.trim()
+  if (filename === '') throw new NotionError('filename must not be empty.')
+  const contentType = contentTypeFor(filename, input.contentType)
+  const data = input.data
+  if (data.byteLength === 0) throw new NotionError(`Cannot upload ${filename}: the file is empty.`)
+  const singlePartMax = input.limits?.singlePartMaxBytes ?? SINGLE_PART_MAX_BYTES
+  const partSize = input.limits?.partSizeBytes ?? MULTIPART_PART_BYTES
+  if (partSize <= 0) throw new NotionError('partSizeBytes must be positive.')
+  const multiPart = data.byteLength > singlePartMax
+  const partCount = multiPart ? Math.ceil(data.byteLength / partSize) : 0
+
+  const created = await call('POST', '/v1/file_uploads', multiPart
+    ? { mode: 'multi_part', filename, content_type: contentType, number_of_parts: partCount }
+    : { mode: 'single_part', filename, content_type: contentType })
+  const id = created?.id
+  if (typeof id !== 'string' || id === '') throw new NotionError('Notion did not return a file upload id.')
+  const uploadPath = `/v1/file_uploads/${encodeURIComponent(id)}`
+
+  let final: any
+  if (!multiPart) {
+    final = await call('POST', `${uploadPath}/send`, uploadForm(filename, contentType, data))
+  } else {
+    for (let i = 0; i < partCount; i += 1) {
+      const start = i * partSize
+      const chunk = data.subarray(start, Math.min(start + partSize, data.byteLength))
+      final = await call('POST', `${uploadPath}/send`, uploadForm(filename, contentType, chunk, i + 1))
+    }
+    final = await call('POST', `${uploadPath}/complete`, {})
+  }
+  const status = typeof final?.status === 'string' ? final.status : 'uploaded'
+  if (status !== 'uploaded') {
+    throw new NotionError(`Notion file upload ${id} did not finish: status is "${status}".`)
+  }
+
+  const result: UploadResult = {
+    ok: true,
+    fileUploadId: id,
+    filename: typeof final?.filename === 'string' && final.filename !== '' ? final.filename : filename,
+    contentType: typeof final?.content_type === 'string' && final.content_type !== '' ? final.content_type : contentType,
+    size: data.byteLength,
+    status,
+    attached: null,
+  }
+
+  if (input.blockId !== undefined && input.blockId.trim() !== '') {
+    const targetId = normalizeId(input.blockId)
+    const blockType = mediaBlockTypeFor(contentType, filename, input.blockType)
+    const payload: Record<string, unknown> = { type: 'file_upload', file_upload: { id } }
+    if (input.caption !== undefined && input.caption !== '') {
+      payload.caption = [{ type: 'text', text: { content: input.caption } }]
+    }
+    const block = { object: 'block', type: blockType, [blockType]: payload }
+    try {
+      const appended = await appendBlocks(input.blockId, [block], undefined, call)
+      const blockId = Array.isArray(appended.inserted) && typeof appended.inserted[0] === 'string'
+        ? appended.inserted[0] as string
+        : null
+      result.attached = { blockId, blockType, targetId }
+    } catch (error) {
+      throw new NotionError(
+        `Uploaded ${filename} as fileUploadId ${id}, but attaching it to ${targetId} failed: ${friendlyNotionError(error)}. Do not upload the file again; retry the attachment with notion_append_blocks using a ${blockType} block with {"type":"file_upload","file_upload":{"id":"${id}"}}.`,
+      )
+    }
+  }
+  return result
+}
+
+/** Read a local file and upload it through Notion's File Upload API. */
+export async function uploadLocalFile(
+  filePath: string,
+  options: UploadOptions = {},
+  call: NotionCaller = notionCall,
+): Promise<UploadResult> {
+  let info
+  try {
+    info = await stat(filePath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw new NotionError(`Upload file not found: ${filePath}`)
+    }
+    throw new NotionError(`Cannot read upload file ${filePath}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (info.isDirectory()) throw new NotionError(`Upload path is a directory, not a file: ${filePath}`)
+  if (!info.isFile()) throw new NotionError(`Upload path is not a regular file: ${filePath}`)
+  let data: Buffer
+  try {
+    data = await readFile(filePath)
+  } catch (error) {
+    throw new NotionError(`Cannot read upload file ${filePath}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  const filename = options.filename?.trim() || basename(filePath)
+  return uploadBytes({ ...options, data, filename }, call)
 }

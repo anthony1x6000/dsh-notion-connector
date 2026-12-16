@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Added
+
+- `notion_upload_file`: upload a local file (image, video, audio, PDF, or any other Notion-supported file) through
+  Notion's File Upload API (`POST /v1/file_uploads`, multipart `send`, and `complete` for files over 20 MiB), optionally
+  appending it as an `image`, `video`, `audio`, `pdf`, or `file` block to a page or block in the same call, with an
+  optional caption. Without `blockId` it returns the `fileUploadId` for use in `notion_create_page` /
+  `notion_append_blocks` children or a `files` property. Relative paths resolve against the session working directory.
+- Agent guidance, settings hint, and READMEs name `notion_upload_file` and the `file_upload` attach shape.
+- A failed attachment after a successful upload reports the `fileUploadId` and says not to upload again.
+- Media block captions given as a plain string are converted to rich_text runs by `notionBlocks`.
+
 ### Changed
 
 - `notion_read_page` is properties-first: `includeChildren` defaults to false, so a read returns the title and properties
@@ -56,4 +67,3 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 ### Compatibility
 
 - Declared compatibility with **DSH 0.2.0-rc.2**: the official DSH package ranges in `peerDependencies` now accept `^0.2.0-rc.2`. No functional or behavioural change; this only silences the compatibility warning on newer DSH.
-

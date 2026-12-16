@@ -75,6 +75,14 @@ describe('notionBlocks', () => {
     assert.deepEqual(out[0].paragraph.rich_text, [{ text: { content: 'hi' } }])
   })
 
+  it('turns a plain string caption on an image block into a rich_text array', () => {
+    const out = notionBlocks(
+      [{ type: 'image', image: { type: 'file_upload', file_upload: { id: 'fu-1' }, caption: 'shot' } }],
+      'children',
+    )
+    assert.deepEqual(out[0].image.caption, [{ text: { content: 'shot' } }])
+  })
+
   it('splits a text run over Notion\'s 2000-character limit into several runs, losing no text', () => {
     const long = 'a'.repeat(4500)
     const out = notionBlocks([{ type: 'paragraph', paragraph: { rich_text: [{ text: { content: long } }] } }], 'children')
