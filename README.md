@@ -13,6 +13,7 @@ A Notion connector plugin for DeepSeek Harness. Configure an Integration Token o
   - `notion_create_page` — create a page (under a page or a database)
   - `notion_update_page` — update properties / archive
   - `notion_append_blocks` — append content blocks
+  - `notion_upload_file` — upload a local image, video, audio, PDF, or other file through Notion's File Upload API and optionally append it as a media block (with caption) to a page or block; returns the `fileUploadId` for use in `file_upload` blocks or `files` properties
 - **Web settings page**: Settings → Notion — connection status, Token input (automatically validated and the workspace name is read on save), clear configuration, three-step guide
 - **Storage**: the Token is stored in `~/.dsh/notion.json` (permissions 0600); the browser interacts with the plugin through the loopback-only `/api/dsh-notion-connector/*` endpoints; API calls use Node's native fetch, with no shell dependency
 
@@ -43,6 +44,7 @@ pnpm install:local  # fast local dev install (copies to ~/.dsh/profiles/<profile
 ## Limitations
 
 - Pages/databases must be shared with the integration before they can be accessed
+- File uploads read files from the machine running DSH and follow Notion's workspace file-size limit (5 MiB on free workspaces, 5 GiB on paid workspaces; files over 20 MiB are sent in parts)
 - The Token is stored in plaintext in a private file in your home directory (permissions 0600)
 - This plugin is third-party code: review the source before installing, and only use it from trusted sources
 

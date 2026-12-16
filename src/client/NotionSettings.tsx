@@ -136,7 +136,7 @@ export function NotionSettings() {
         <p style={styles.hintP}>1. Open the integrations page and create an internal integration, then copy its Internal Integration Secret.</p>
         <p style={styles.hintP}>2. In Notion, share the pages or databases the agent needs with that integration.</p>
         <p style={styles.hintP}>3. Paste the secret above and save. Saving validates it against Notion and reads the workspace name.</p>
-        <p style={styles.hintP}>Tools available once configured: notion_search, notion_read_page, notion_query_database, notion_create_page, notion_update_page, notion_append_blocks.</p>
+        <p style={styles.hintP}>Tools available once configured: notion_search, notion_read_page, notion_get_database, notion_query_database, notion_create_page, notion_update_page, notion_append_blocks, notion_upload_file.</p>
         <p style={styles.hintP}>Create an integration: <a href="https://www.notion.so/my-integrations" target="_blank" rel="noreferrer">https://www.notion.so/my-integrations</a></p>
       </div>
     </div>

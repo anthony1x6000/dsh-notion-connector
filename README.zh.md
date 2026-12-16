@@ -13,6 +13,7 @@ DeepSeek Harness 的 Notion 连接插件。配置一次 Integration Token 后，
   - `notion_create_page` — 创建页面（页面或数据库下）
   - `notion_update_page` — 更新属性 / 归档
   - `notion_append_blocks` — 追加内容块
+  - `notion_upload_file` — 通过 Notion File Upload API 上传本地图片、视频、音频、PDF 等文件，并可选附带说明追加为页面/块中的媒体块；返回 `fileUploadId`，可用于 `file_upload` 块或 `files` 属性
 - **Web 设置页**：设置 → Notion — 连接状态、Token 粘贴（保存时自动校验并读取工作区名）、清除配置、三步指引
 - **存储**：Token 存 `~/.dsh/notion.json`（权限 0600）；通过 loopback-only 的 `/api/dsh-notion-connector/*` 与浏览器半交互；API 调用走 Node 原生 fetch，无 shell 依赖
 
@@ -43,6 +44,7 @@ pnpm install:local  # 本地快速安装（复制到 ~/.dsh/profiles/<profile>/n
 ## 限制
 
 - 页面/数据库必须分享给该 Integration 才能访问
+- 文件上传读取运行 DSH 的本机文件，并受 Notion 工作区文件大小限制（免费工作区 5 MiB、付费工作区 5 GiB；超过 20 MiB 的文件会分片上传）
 - Token 以明文保存在用户主目录私有文件（权限 0600）
 - 插件是第三方代码：安装前请审阅源码，只在信任的来源使用
 

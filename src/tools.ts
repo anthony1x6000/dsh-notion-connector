@@ -1,12 +1,13 @@
 /**
  * Agent tools for dsh-notion: search, read page, query database, create /
- * update pages, append blocks. Every tool talks to the same Notion REST API
- * and config store the settings page manages, so a token saved in the GUI is
- * immediately usable by any agent (and vice versa).
+ * update pages, append blocks, upload files. Every tool talks to the same
+ * Notion REST API and config store the settings page manages, so a token
+ * saved in the GUI is immediately usable by any agent (and vice versa).
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { isAbsolute, resolve } from 'node:path'
 import {
   NotionError,
   appendBlocks,
@@ -21,6 +22,7 @@ import {
   readPage,
   searchWorkspace,
   simplifyProperties,
+  uploadLocalFile,
 } from './notion.ts'
 import { describeDatabase, normalizeForDatabase, normalizePageProperties } from './schema.ts'
 
@@ -221,8 +223,47 @@ export function notionAppendBlocksTool() {
   })
 }
 
-/** All six tools, ready for ctx.tools.register. */
-export function notionTools() {
+/** Resolves the session working directory for a tool call. */
+export type CwdResolver = (agent: unknown, signal?: AbortSignal) => Promise<string>
+
+/** The file upload tool: local file -> Notion File Upload API, optional media block attach. */
+export function notionUploadFileTool(resolveCwd: CwdResolver) {
+  return defineTool({
+    name: 'notion_upload_file',
+    description: 'Upload a local file (image, video, audio, PDF, or another supported file) to Notion with the File Upload API and optionally append it as a media block to a page or block. filePath is absolute or relative to the session working directory. blockId is the page or block id/URL to append to; omit it to only upload and return fileUploadId for use in notion_create_page or notion_append_blocks children or a files property with {"type":"file_upload","file_upload":{"id":"<fileUploadId>"}}. blockType defaults from the file type (image/video/audio/pdf, else file); pass file to attach any file as a download. An uploaded id expires after 1 hour unless attached. ' +
+      'Triggers: upload media to Notion, attach image/video/file to a Notion page.',
+    parameters: {
+      filePath: { type: 'string', required: true, description: 'Local path to the file to upload, relative to the session working directory or absolute' },
+      blockId: { type: 'string', description: 'Page or block id/URL to append the uploaded file block to; omit to only upload and return fileUploadId' },
+      caption: { type: 'string', description: 'Optional caption for the appended media block' },
+      blockType: {
+        type: 'string',
+        enum: ['image', 'video', 'audio', 'pdf', 'file'],
+        description: 'Block type for the attachment; defaults from the file type',
+      },
+      filename: { type: 'string', description: 'Filename shown in Notion; defaults to the local file name' },
+      contentType: { type: 'string', description: 'MIME type; inferred from the filename when omitted' },
+    },
+    output: { schema: { type: 'json' }, render: renderJson },
+    timeoutMs: 300_000,
+    async execute(args, exec) {
+      const target = args.filePath.trim()
+      if (target === '') throw new NotionError('filePath must not be empty.')
+      const cwd = await resolveCwd(exec.agent, exec.signal)
+      const filePath = isAbsolute(target) ? target : resolve(cwd, target)
+      return uploadLocalFile(filePath, {
+        filename: args.filename,
+        contentType: args.contentType,
+        blockId: args.blockId,
+        blockType: args.blockType,
+        caption: args.caption,
+      })
+    },
+  })
+}
+
+/** All eight tools, ready for ctx.tools.register. */
+export function notionTools(resolveCwd: CwdResolver = async () => process.cwd()) {
   return [
     notionSearchTool(),
     notionReadPageTool(),
@@ -231,6 +272,7 @@ export function notionTools() {
     notionCreatePageTool(),
     notionUpdatePageTool(),
     notionAppendBlocksTool(),
+    notionUploadFileTool(resolveCwd),
   ]
 }
 
