@@ -824,15 +824,15 @@ export interface UploadBytesInput extends UploadOptions {
   filename: string
 }
 
-/** Successful upload result, with attachment details when a target was given. */
-export interface UploadResult {
+/** Successful upload result, with attachment details or null when no target was given. */
+export type UploadResult = {
   ok: true
   fileUploadId: string
   filename: string
   contentType: string
   size: number
   status: string
-  attached?: { blockId: string | null; blockType: MediaBlockType; targetId: string }
+  attached: { blockId: string | null; blockType: MediaBlockType; targetId: string } | null
 }
 
 /** Build the multipart body Notion expects for one file or file part. */
@@ -887,6 +887,7 @@ export async function uploadBytes(input: UploadBytesInput, call: NotionCaller = 
     contentType: typeof final?.content_type === 'string' && final.content_type !== '' ? final.content_type : contentType,
     size: data.byteLength,
     status,
+    attached: null,
   }
 
   if (input.blockId !== undefined && input.blockId.trim() !== '') {

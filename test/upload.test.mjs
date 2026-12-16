@@ -109,7 +109,7 @@ describe('uploadBytes single-part', () => {
     assert.equal(res.filename, 'shot.png')
     assert.equal(res.contentType, 'image/png')
     assert.equal(res.size, data.length)
-    assert.equal(res.attached, undefined)
+    assert.equal(res.attached, null)
   })
 
   it('infers the content type from the filename extension when none is given', async () => {

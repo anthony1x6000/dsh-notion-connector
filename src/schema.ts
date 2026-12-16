@@ -8,7 +8,7 @@
 import { NotionError, notionCall, normalizeId, plainText } from './notion.ts'
 
 /** One property as the agent needs to see it. */
-export interface PropertySchema {
+export type PropertySchema = {
   type: string
   options?: string[]
 }
