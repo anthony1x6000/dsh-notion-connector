@@ -12,10 +12,14 @@ const TOOL_NAMES = [
   'notion_search',
   'notion_read_page',
   'notion_get_database',
+  'notion_update_database',
   'notion_query_database',
   'notion_create_page',
   'notion_update_page',
+  'notion_update_pages',
   'notion_append_blocks',
+  'notion_update_block',
+  'notion_delete_block',
   'notion_upload_file',
 ]
 
@@ -72,5 +76,13 @@ describe('NOTION_GUIDANCE', () => {
     assert.match(NOTION_GUIDANCE, /children, properties, filter and sorts/i)
     assert.match(NOTION_GUIDANCE, /JSON text in a string/i)
     assert.match(NOTION_GUIDANCE, /not an inline array or object/i)
+  })
+
+  it('tells the agent to fix wrong blocks in place and change schema at database level', () => {
+    assert.match(NOTION_GUIDANCE, /notion_update_block/)
+    assert.match(NOTION_GUIDANCE, /notion_delete_block/)
+    assert.match(NOTION_GUIDANCE, /notion_update_database/)
+    assert.match(NOTION_GUIDANCE, /do not append another .*Update/i)
+    assert.match(NOTION_GUIDANCE, /database level/i)
   })
 })

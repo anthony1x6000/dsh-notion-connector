@@ -103,4 +103,11 @@ describe('jsonArg array', () => {
       (error) => error instanceof NotionError && /children/.test(error.message) && /JSON/.test(error.message),
     )
   })
+
+  it('names the parameter for a wrongly shaped array without assuming block objects', () => {
+    assert.throws(
+      () => jsonArg('{}', 'pageIds', 'array'),
+      (error) => error instanceof NotionError && /pageIds must be a JSON array, not an object/i.test(error.message),
+    )
+  })
 })
