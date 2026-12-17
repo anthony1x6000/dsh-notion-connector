@@ -96,7 +96,7 @@ export function jsonArg<T = unknown>(value: unknown, name: string, kind: JsonArg
 
   if (kind === 'array') {
     if (!Array.isArray(parsed)) {
-      throw new NotionError(`${name} must be a JSON array of Notion block objects, not ${describeValue(parsed)}.`)
+      throw new NotionError(`${name} must be a JSON array, not ${describeValue(parsed)}.`)
     }
     return parsed as T
   }
@@ -678,6 +678,28 @@ export async function appendBlocks(
     for (const b of (res.results ?? []).slice(0, batch.length)) inserted.push(b.id)
   }
   return { ok: true, inserted }
+}
+
+/**
+ * Update one existing block in place. Notion takes only the type-keyed payload, so the read-only block envelope
+ * (`object`, `id`, `type`, `children`, `has_children`) is stripped before the PATCH.
+ */
+export async function updateBlock(
+  blockId: string,
+  block: Record<string, unknown>,
+  call: NotionCaller = notionCall,
+): Promise<any> {
+  const normalized = notionBlocks([block], 'block')[0] as Record<string, unknown>
+  const type = normalized.type as string
+  const body = { [type]: normalized[type] }
+  const res = await call('PATCH', `/v1/blocks/${encodeURIComponent(normalizeId(blockId))}`, body)
+  return { ok: true, id: res.id, type: res.type, text: blockText(res) }
+}
+
+/** Move one block to the Notion trash. */
+export async function deleteBlock(blockId: string, call: NotionCaller = notionCall): Promise<any> {
+  const res = await call('DELETE', `/v1/blocks/${encodeURIComponent(normalizeId(blockId))}`)
+  return { ok: true, id: res.id, archived: res.archived === true || res.in_trash === true }
 }
 
 /** Search pages and databases by title, one page of results at a time. */

@@ -1,6 +1,7 @@
 /**
- * Agent tools for dsh-notion: search, read page, query database, create /
- * update pages, append blocks, upload files. Every tool talks to the same
+ * Agent tools for dsh-notion: search, read page, query and edit databases,
+ * create / update pages, append, update and delete blocks, upload files.
+ * Every tool talks to the same
  * Notion REST API and config store the settings page manages, so a token
  * saved in the GUI is immediately usable by any agent (and vice versa).
  */
@@ -12,6 +13,7 @@ import {
   NotionError,
   appendBlocks,
   createPage,
+  deleteBlock,
   friendlyNotionError,
   JSON_TEXT_PARAM,
   jsonArg,
@@ -22,9 +24,10 @@ import {
   readPage,
   searchWorkspace,
   simplifyProperties,
+  updateBlock,
   uploadLocalFile,
 } from './notion.ts'
-import { describeDatabase, normalizeForDatabase, normalizePageProperties } from './schema.ts'
+import { describeDatabase, normalizeForDatabase, normalizePageProperties, updateDatabase, updatePages } from './schema.ts'
 
 /** One text content block (the only render shape these tools emit). */
 function text(value: string): ContentBlock[] {
@@ -130,6 +133,33 @@ export function notionQueryDatabaseTool() {
   })
 }
 
+/** The database schema edit tool. */
+export function notionUpdateDatabaseTool() {
+  return defineTool({
+    name: 'notion_update_database',
+    description: 'Edit a Notion database schema at the database level: add, rename, retype, or remove properties (set a property to null to remove it), and optionally rename the database. ' +
+      'properties use the native Notion property-schema map, e.g. {"Difficulty":{"number":{"format":"number"}}}; omit existing properties to leave them unchanged, and send an existing property only to change it. ' +
+      'Existing rows get a blank value for a new or retyped property; the change applies to every row, not just one page. Read the schema with notion_get_database first.' +
+      'Triggers: add Notion database property, edit Notion database schema, rename database property.',
+    parameters: {
+      databaseId: { type: 'string', required: true, description: 'Database id or URL' },
+      properties: {
+        ...JSON_TEXT_PARAM,
+        description: 'JSON text in a string (not an inline object) encoding the native Notion property-schema map, e.g. {"Difficulty":{"number":{"format":"number"}}}',
+      },
+      title: { type: 'string', description: 'New database title' },
+    },
+    output: { schema: { type: 'json' }, render: renderJson },
+    timeoutMs: 60_000,
+    async execute(args) {
+      return updateDatabase({
+        ...args,
+        properties: jsonArg<Record<string, unknown>>(args.properties, 'properties', 'object'),
+      })
+    },
+  })
+}
+
 /** The page creation tool. */
 export function notionCreatePageTool() {
   return defineTool({
@@ -223,6 +253,78 @@ export function notionAppendBlocksTool() {
   })
 }
 
+/** The in-place block edit tool. */
+export function notionUpdateBlockTool() {
+  return defineTool({
+    name: 'notion_update_block',
+    description: 'Update one Notion block in place: replace its content, text, or media caption (for example a wrong early section or image caption) instead of appending another section. ' +
+      'block uses the native Notion block payload structure, e.g. {"paragraph":{"rich_text":"New text"}} or {"image":{"caption":"Fixed caption"}}; a full block object also works, and a plain rich_text or caption string is converted. ' +
+      'A block type cannot be changed and nested children cannot be updated with this tool; append or delete children separately.' +
+      'Triggers: fix Notion block, edit Notion content block, fix image caption in Notion.',
+    parameters: {
+      blockId: { type: 'string', required: true, description: 'Block id or URL' },
+      block: {
+        ...JSON_TEXT_PARAM,
+        required: true,
+        description: 'JSON text in a string (not an inline object) encoding the native Notion block payload, e.g. {"paragraph":{"rich_text":"New text"}}, keyed by block type',
+      },
+    },
+    output: { schema: { type: 'json' }, render: renderJson },
+    timeoutMs: 60_000,
+    async execute(args) {
+      const block = jsonArg<Record<string, unknown>>(args.block, 'block', 'object') ?? {}
+      return updateBlock(args.blockId, block)
+    },
+  })
+}
+
+/** The block deletion tool. */
+export function notionDeleteBlockTool() {
+  return defineTool({
+    name: 'notion_delete_block',
+    description: 'Delete one Notion block by moving it to the trash; the page stays. Use it to remove a wrong or obsolete section, then update or add the replacement content.' +
+      'Triggers: delete Notion block, remove Notion content block.',
+    parameters: {
+      blockId: { type: 'string', required: true, description: 'Block id or URL' },
+    },
+    output: { schema: { type: 'json' }, render: renderJson },
+    timeoutMs: 60_000,
+    async execute(args) {
+      return deleteBlock(args.blockId)
+    },
+  })
+}
+
+/** The batch page property tool. */
+export function notionUpdatePagesTool() {
+  return defineTool({
+    name: 'notion_update_pages',
+    description: 'Set the same properties on many Notion pages in one call, normalizing each page against its parent database schema (the shared schema is read once per database). ' +
+      'pageIds is a JSON array of page ids or URLs; properties is a JSON object of property values, plain or native. One page failing does not stop the rest: the result lists updated and failed pages with each error.' +
+      'Triggers: update multiple Notion pages, batch update Notion properties.',
+    parameters: {
+      pageIds: {
+        ...JSON_TEXT_PARAM,
+        required: true,
+        description: 'JSON text in a string (not an inline array) encoding the page ids or URLs to update, e.g. ["8ab3e1c2-...","9cd4f2d3-..."]',
+      },
+      properties: {
+        ...JSON_TEXT_PARAM,
+        required: true,
+        description: 'JSON text in a string (not an inline object) encoding the properties to set on every page, e.g. {"Difficulty":7,"Status":"Done"}',
+      },
+    },
+    output: { schema: { type: 'json' }, render: renderJson },
+    timeoutMs: 120_000,
+    async execute(args) {
+      return updatePages({
+        pageIds: jsonArg<string[]>(args.pageIds, 'pageIds', 'array') ?? [],
+        properties: jsonArg<Record<string, unknown>>(args.properties, 'properties', 'object') ?? {},
+      })
+    },
+  })
+}
+
 /** Resolves the session working directory for a tool call. */
 export type CwdResolver = (agent: unknown, signal?: AbortSignal) => Promise<string>
 
@@ -262,16 +364,20 @@ export function notionUploadFileTool(resolveCwd: CwdResolver) {
   })
 }
 
-/** All eight tools, ready for ctx.tools.register. */
+/** All twelve tools, ready for ctx.tools.register. */
 export function notionTools(resolveCwd: CwdResolver = async () => process.cwd()) {
   return [
     notionSearchTool(),
     notionReadPageTool(),
     notionGetDatabaseTool(),
+    notionUpdateDatabaseTool(),
     notionQueryDatabaseTool(),
     notionCreatePageTool(),
     notionUpdatePageTool(),
+    notionUpdatePagesTool(),
     notionAppendBlocksTool(),
+    notionUpdateBlockTool(),
+    notionDeleteBlockTool(),
     notionUploadFileTool(resolveCwd),
   ]
 }
