@@ -5,7 +5,7 @@
  * properties and options when a guess is wrong.
  */
 
-import { NotionError, notionCall, normalizeId, plainText } from './notion.ts'
+import { NotionError, friendlyNotionError, notionCall, normalizeId, plainText } from './notion.ts'
 
 /** One property as the agent needs to see it. */
 export type PropertySchema = {
@@ -188,4 +188,62 @@ export function normalizeProperties(schema: DatabaseSchema | null, properties: R
     out[name] = normalizeValue(name, prop, value)
   }
   return out
+}
+
+/**
+ * Edit a database schema at the database level: add, rename, retype, or remove (with `null`) properties, and
+ * optionally rename the database. Existing options are kept unless the property is sent again.
+ */
+export async function updateDatabase(args: any, call: typeof notionCall = notionCall): Promise<any> {
+  const databaseId = normalizeId(args?.databaseId ?? '')
+  if (databaseId === '') throw new NotionError('databaseId is required.')
+  const properties = args?.properties
+  if (properties !== undefined && properties !== null) {
+    if (typeof properties !== 'object' || Array.isArray(properties)) {
+      throw new NotionError('properties must be a JSON object mapping property names to Notion schema settings.')
+    }
+    if (Object.keys(properties).length === 0) throw new NotionError('properties must not be empty.')
+  }
+  const titleGiven = typeof args?.title === 'string' && args.title.trim() !== ''
+  if (!titleGiven && (properties === undefined || properties === null)) {
+    throw new NotionError('provide properties or title.')
+  }
+  const body: Record<string, unknown> = {}
+  if (properties !== undefined && properties !== null) body.properties = properties
+  if (titleGiven) body.title = [{ text: { content: args.title } }]
+  const res = await call('PATCH', `/v1/databases/${encodeURIComponent(databaseId)}`, body)
+  schemaCache.delete(databaseId)
+  return { ok: true, ...describeDatabase(res) }
+}
+
+/** Set the same properties on many pages, one schema lookup per database, reporting each page's outcome. */
+export async function updatePages(args: any, call: typeof notionCall = notionCall): Promise<any> {
+  const pageIds = args?.pageIds
+  if (!Array.isArray(pageIds) || pageIds.length === 0) {
+    throw new NotionError('pageIds must be a non-empty array of page ids or URLs.')
+  }
+  if (!pageIds.every((id: unknown) => typeof id === 'string' && id.trim() !== '')) {
+    throw new NotionError('pageIds must contain only non-empty page ids or URLs.')
+  }
+  const properties = args?.properties
+  if (properties === null || typeof properties !== 'object' || Array.isArray(properties) || Object.keys(properties).length === 0) {
+    throw new NotionError('properties must be a non-empty JSON object mapping property names to values.')
+  }
+  const updated: { id: unknown; url: unknown }[] = []
+  const failed: { pageId: string; error: string }[] = []
+  for (const pageId of pageIds as string[]) {
+    try {
+      const id = normalizeId(pageId)
+      const page = await call('GET', `/v1/pages/${encodeURIComponent(id)}`)
+      const databaseId = page.parent?.type === 'database_id' ? page.parent.database_id : undefined
+      const normalized = databaseId
+        ? await normalizeForDatabase(databaseId, properties, call)
+        : normalizePageProperties(properties)
+      const res = await call('PATCH', `/v1/pages/${encodeURIComponent(id)}`, { properties: normalized })
+      updated.push({ id: res.id, url: res.url ?? null })
+    } catch (error) {
+      failed.push({ pageId, error: friendlyNotionError(error) })
+    }
+  }
+  return { ok: failed.length === 0, updated, failed, count: updated.length }
 }

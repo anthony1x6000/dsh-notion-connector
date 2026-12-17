@@ -7,6 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- `notion_update_database`: edit a database schema at the database level with `PATCH /v1/databases/{id}` — add,
+  rename, retype, or remove properties (`null` removes), optionally rename the database, and return the refreshed
+  compacted schema. The schema cache is invalidated so the next write sees the new property.
+- `notion_update_block`: replace one block's content or media caption in place with `PATCH /v1/blocks/{id}` instead
+  of appending another section; the read-only block envelope is stripped and plain `rich_text` / `caption` strings
+  are converted.
+- `notion_delete_block`: move one block to the trash with `DELETE /v1/blocks/{id}`.
+- `notion_update_pages`: set the same properties on many pages in one call, normalizing against each parent database
+  schema (read once per database) and reporting updated and failed pages with each error; one failure does not stop
+  the rest.
+- Agent guidance, settings hint, READMEs, and package description name the new tools, say to fix wrong early content
+  with `notion_update_block` / `notion_delete_block` instead of appending another "Update N" section, and say to
+  change schema at the database level with `notion_update_database`.
 - `notion_upload_file`: upload a local file (image, video, audio, PDF, or any other Notion-supported file) through
   Notion's File Upload API (`POST /v1/file_uploads`, multipart `send`, and `complete` for files over 20 MiB), optionally
   appending it as an `image`, `video`, `audio`, `pdf`, or `file` block to a page or block in the same call, with an

@@ -1,9 +1,10 @@
 /**
  * dsh-notion — host half. Mounts the Notion REST client, the /api/dsh-notion
  * route family (status / save-token / clear-token), the agent tools
- * (notion_search, notion_read_page, notion_get_database, notion_query_database,
- * notion_create_page, notion_update_page, notion_append_blocks,
- * notion_upload_file), and a system-prompt announcement. The browser half
+ * (notion_search, notion_read_page, notion_get_database, notion_update_database,
+ * notion_query_database, notion_create_page, notion_update_page, notion_update_pages,
+ * notion_append_blocks, notion_update_block, notion_delete_block, notion_upload_file),
+ * and a system-prompt announcement. The browser half
  * (./client) renders the settings page.
  */
 

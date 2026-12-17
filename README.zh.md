@@ -9,10 +9,15 @@ DeepSeek Harness 的 Notion 连接插件。配置一次 Integration Token 后，
 - **Agent 工具**（配置后自动可用）：
   - `notion_search` — 搜索页面/数据库
   - `notion_read_page` — 读取页面标题、属性、内容块（嵌套递归，最多 200 块）
+  - `notion_get_database` — 读取数据库结构（属性名、类型、select/status 选项）
+  - `notion_update_database` — 在数据库层面编辑结构（新增 / 重命名 / 改类型 / 删除属性，或重命名数据库）
   - `notion_query_database` — 查询数据库条目（filter / sorts / 翻页）
   - `notion_create_page` — 创建页面（页面或数据库下）
   - `notion_update_page` — 更新属性 / 归档
+  - `notion_update_pages` — 一次调用给多个页面设置相同属性，并逐页报告结果
   - `notion_append_blocks` — 追加内容块
+  - `notion_update_block` — 原地修改单个块的文本或媒体说明
+  - `notion_delete_block` — 把单个块移入回收站
   - `notion_upload_file` — 通过 Notion File Upload API 上传本地图片、视频、音频、PDF 等文件，并可选附带说明追加为页面/块中的媒体块；返回 `fileUploadId`，可用于 `file_upload` 块或 `files` 属性
 - **Web 设置页**：设置 → Notion — 连接状态、Token 粘贴（保存时自动校验并读取工作区名）、清除配置、三步指引
 - **存储**：Token 存 `~/.dsh/notion.json`（权限 0600）；通过 loopback-only 的 `/api/dsh-notion-connector/*` 与浏览器半交互；API 调用走 Node 原生 fetch，无 shell 依赖
