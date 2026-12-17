@@ -11,7 +11,6 @@ const peers = pkg.peerDependencies ?? {}
 
 const DSH_VERSION = '0.3.0-rc.2'
 const DSH_PEERS = [
-  '@deepseek-ai/dsh-client-runtime',
   '@deepseek-ai/dsh-host-webserver',
   '@deepseek-ai/dsh-llm',
   '@deepseek-ai/dsh-system-prompt',
@@ -136,6 +135,12 @@ describe('peer ranges', () => {
       assert.equal(typeof peers[name], 'string', `${name} must declare a peer range`)
       assert.ok(accepts(peers[name], DSH_VERSION), `${name} ${peers[name]} must accept DSH ${DSH_VERSION}`)
     }
+  })
+
+  it('accepts DSH 0.3.0-rc.2 through engines.dsh', () => {
+    const dsh = pkg.engines?.dsh
+    assert.equal(typeof dsh, 'string', 'engines.dsh must declare a range')
+    assert.ok(accepts(dsh, DSH_VERSION), `engines.dsh ${dsh} must accept DSH ${DSH_VERSION}`)
   })
 
   it('accepts React 19', () => {

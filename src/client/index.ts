@@ -9,14 +9,16 @@
  * cordis loading needs plus types only — all value exports stay internal.
  */
 import { createElement } from 'react'
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
-// Type-only: pulls the slots service's Context merge (ctx.slots).
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+// Type-only: pulls the renderer's Context merge (ctx.slots).
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+// Type-only: pulls the UI slots service types (SlotMap entries).
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: pulls the settings-surface SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { NotionSettings } from './NotionSettings.tsx'
 
-/** Required services (fiber inject waiting — the runtime must be up first). */
+/** Required services (fiber inject waiting — the slots renderer must be up first). */
 export const inject = ['slots']
 
 /** Mount the Notion settings page. */

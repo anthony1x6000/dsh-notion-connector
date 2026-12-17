@@ -134,6 +134,8 @@ export function makeRoutes(): WebRoute[] {
     {
       kind: 'exact',
       path: `${NOTION_API_PREFIX}/status`,
+      // The handler owns the loopback/origin fence; 0.3 defaults omitted auth to required.
+      auth: 'anonymous',
       handler: async (req, res) => {
         const cfg = readConfig()
         if (req.method !== 'GET' || !isAllowedRequest(fenceRequest(req), cfg.allowedHosts)) {
@@ -150,6 +152,8 @@ export function makeRoutes(): WebRoute[] {
     {
       kind: 'exact',
       path: `${NOTION_API_PREFIX}/token`,
+      // The handler owns the loopback/origin fence; 0.3 defaults omitted auth to required.
+      auth: 'anonymous',
       handler: async (req, res) => {
         const cfg = readConfig()
         if (req.method !== 'POST' || !isAllowedRequest(fenceRequest(req), cfg.allowedHosts)) {
@@ -187,6 +191,8 @@ export function makeRoutes(): WebRoute[] {
     {
       kind: 'exact',
       path: `${NOTION_API_PREFIX}/clear`,
+      // The handler owns the loopback/origin fence; 0.3 defaults omitted auth to required.
+      auth: 'anonymous',
       handler: async (req, res) => {
         const cfg = readConfig()
         if (req.method !== 'POST' || !isAllowedRequest(fenceRequest(req), cfg.allowedHosts)) {
