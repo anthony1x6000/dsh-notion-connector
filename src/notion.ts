@@ -7,6 +7,7 @@
  * callers can render friendly, actionable Chinese messages.
  */
 
+import { setTimeout } from 'node:timers/promises'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -132,6 +133,7 @@ const BLOCK_ENVELOPE = new Set(['object', 'type', 'children', 'has_children'])
  */
 export function notionBlocks(children: unknown[], name: string): any[] {
   return children.map((raw, index) => {
+    if (typeof raw === 'string') return finishBlock({ paragraph: { rich_text: raw } }, 'paragraph')
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new NotionError(
         `${name}[${index}] must be a block object like {"object":"block","type":"paragraph","paragraph":{...}}.`,
@@ -190,7 +192,8 @@ function splitContent(content: string): string[] {
 function normalizeRichText(value: unknown): unknown {
   if (typeof value === 'string') return value === '' ? [] : [{ text: { content: value } }]
   if (!Array.isArray(value)) return value
-  return value.flatMap((run) => {
+  return value.flatMap((item) => {
+    const run = typeof item === 'string' ? { text: { content: item } } : item
     const content = run?.text?.content
     if (typeof content !== 'string' || content.length <= RICH_TEXT_LIMIT) return [run]
     return splitContent(content).map((piece) => ({ ...run, text: { ...run.text, content: piece } }))
@@ -218,6 +221,14 @@ function describeValue(value: unknown): string {
   return `a ${typeof value}`
 }
 
+const RATE_LIMIT_ATTEMPTS = 5
+
+/** Wait what Notion asks for, else back off exponentially with jitter. A 429 was not applied, so writes retry too. */
+function backoff(retryAfter: string | null, attempt: number, signal?: AbortSignal): Promise<void> {
+  const seconds = retryAfter === null ? 2 ** (attempt - 1) * (0.5 + Math.random()) : Number(retryAfter)
+  return setTimeout(Math.min(seconds || 0, 30) * 1000, undefined, { signal })
+}
+
 /**
  * One raw Notion REST call with an explicit token (used by the settings
  * save flow before the token is persisted).
@@ -241,12 +252,12 @@ export async function notionRequest(
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
   }
-  const response = await fetch(NOTION_API + path, {
-    method,
-    signal,
-    headers,
-    body: payload,
-  })
+  let response: Response
+  for (let attempt = 1; ; attempt++) {
+    response = await fetch(NOTION_API + path, { method, signal, headers, body: payload })
+    if (response.status !== 429 || attempt === RATE_LIMIT_ATTEMPTS) break
+    await backoff(response.headers.get('retry-after'), attempt, signal)
+  }
   const text = await response.text()
   let data: any = null
   if (text !== '') {

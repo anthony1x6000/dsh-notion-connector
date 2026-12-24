@@ -84,9 +84,9 @@ describe('normalizeProperties', () => {
     )
   })
 
-  it('refuses a select object sent to a rich_text property and names the right shape', () => {
+  it('refuses a wrapper with no value to carry over and names the right shape', () => {
     assert.throws(
-      () => normalizeProperties(schema, { 'LLM Agent': { select: { name: 'claude-haiku-5-5' } } }),
+      () => normalizeProperties(schema, { 'LLM Agent': { number: 3 } }),
       (error) => error instanceof NotionError &&
         /"LLM Agent" is a rich_text property/.test(error.message) &&
         /rich_text/.test(error.message),
