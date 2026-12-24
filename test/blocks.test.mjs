@@ -57,7 +57,7 @@ describe('notionBlocks', () => {
 
   it('refuses a non-object entry and names the index', () => {
     assert.throws(
-      () => notionBlocks([heading, 'heading_2'], 'children'),
+      () => notionBlocks([heading, 42], 'children'),
       (error) => {
         assert.ok(error instanceof NotionError)
         assert.match(error.message, /children\[1\]/)
