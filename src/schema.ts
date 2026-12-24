@@ -5,7 +5,7 @@
  * properties and options when a guess is wrong.
  */
 
-import { NotionError, friendlyNotionError, notionCall, normalizeId, plainText } from './notion.ts'
+import { NotionError, friendlyNotionError, notionCall, normalizeId, plainText, splitContent } from './notion.ts'
 
 /** One property as the agent needs to see it. */
 export type PropertySchema = {
@@ -68,9 +68,9 @@ function listProperties(schema: DatabaseSchema): string {
   return Object.entries(schema).map(([name, prop]) => `${name} (${prop.type})`).join(', ')
 }
 
-/** Plain-text rich_text / title value. */
+/** Plain-text rich_text / title value, split at Notion's 2000-char run limit. */
 function richText(value: string) {
-  return [{ text: { content: value } }]
+  return splitContent(value).map((content) => ({ text: { content } }))
 }
 
 /** The text or option name(s) inside a select, status, multi_select, title or rich_text wrapper. */
@@ -194,7 +194,9 @@ export function normalizeProperties(schema: DatabaseSchema | null, properties: R
   for (const [name, value] of Object.entries(properties)) {
     const prop = schema[name]
     if (prop === undefined) {
-      throw new NotionError(`Unknown property "${name}". Available properties: ${listProperties(schema)}.`)
+      throw new NotionError(
+        `Unknown property "${name}". Available properties: ${listProperties(schema)}. Add it at the database level with notion_update_database.`,
+      )
     }
     out[name] = normalizeValue(name, prop, value)
   }

@@ -34,9 +34,9 @@ function text(value: string): ContentBlock[] {
   return [{ type: 'text', text: value }]
 }
 
-/** JSON render shared by every tool output. */
+/** JSON render shared by every tool output (compact to save prompt tokens). */
 function renderJson(_args: unknown, value: unknown): ContentBlock[] {
-  return text(JSON.stringify(value, null, 2))
+  return text(JSON.stringify(value))
 }
 
 /** The workspace search tool. */
