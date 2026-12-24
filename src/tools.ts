@@ -27,7 +27,15 @@ import {
   updateBlock,
   uploadLocalFile,
 } from './notion.ts'
-import { describeDatabase, normalizeForDatabase, normalizePageProperties, updateDatabase, updatePages } from './schema.ts'
+import {
+  describeDatabase,
+  normalizeFilterForDatabase,
+  normalizeForDatabase,
+  normalizePageProperties,
+  rememberDatabaseSchema,
+  updateDatabase,
+  updatePages,
+} from './schema.ts'
 
 /** One text content block (the only render shape these tools emit). */
 function text(value: string): ContentBlock[] {
@@ -96,8 +104,11 @@ export function notionGetDatabaseTool() {
     output: { schema: { type: 'json' }, render: renderJson },
     timeoutMs: 60_000,
     async execute(args) {
-      const db = await notionCall('GET', `/v1/databases/${normalizeId(args.databaseId)}`)
-      return { ok: true, ...describeDatabase(db) }
+      const id = normalizeId(args.databaseId)
+      const db = await notionCall('GET', `/v1/databases/${id}`)
+      const described = describeDatabase(db)
+      rememberDatabaseSchema(id, described.properties)
+      return { ok: true, ...described }
     },
   })
 }
@@ -124,9 +135,13 @@ export function notionQueryDatabaseTool() {
     output: { schema: { type: 'json' }, render: renderJson },
     timeoutMs: 60_000,
     async execute(args) {
+      const filter = await normalizeFilterForDatabase(
+        args.databaseId,
+        jsonArg(args.filter, 'filter', 'object'),
+      )
       return queryDatabase({
         ...args,
-        filter: jsonArg(args.filter, 'filter', 'object'),
+        filter,
         sorts: jsonArg<any[]>(args.sorts, 'sorts', 'array'),
       })
     },

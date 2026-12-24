@@ -43,6 +43,11 @@ const READ_ONLY_TYPES = new Set([
 const SCHEMA_TTL_MS = 60_000
 const schemaCache = new Map<string, { at: number; schema: DatabaseSchema }>()
 
+/** Record a freshly fetched database schema so subsequent queries/writes reuse it. */
+export function rememberDatabaseSchema(databaseId: string, schema: DatabaseSchema): void {
+  schemaCache.set(normalizeId(databaseId), { at: Date.now(), schema })
+}
+
 /** Read a database's property schema, cached for a minute (`fresh` skips the cache). */
 export async function databaseSchema(
   databaseId: string,
@@ -55,6 +60,56 @@ export async function databaseSchema(
   const schema = describeDatabase(await call('GET', `/v1/databases/${encodeURIComponent(id)}`)).properties
   schemaCache.set(id, { at: Date.now(), schema })
   return schema
+}
+
+/** Whether a Notion filter tree contains any `select` or `status` property clause. */
+function filterHasSelectOrStatus(filter: unknown): boolean {
+  if (filter === null || typeof filter !== 'object') return false
+  if (Array.isArray(filter)) return filter.some(filterHasSelectOrStatus)
+  const node = filter as Record<string, unknown>
+  if (typeof node.property === 'string' && ('select' in node || 'status' in node)) return true
+  return (Array.isArray(node.and) && node.and.some(filterHasSelectOrStatus))
+    || (Array.isArray(node.or) && node.or.some(filterHasSelectOrStatus))
+}
+
+/**
+ * Rewrite `select` <-> `status` clauses in a Notion query filter to match the
+ * database schema. Handles nested `and`/`or` compound filters without mutating input.
+ */
+export function coerceFilter(schema: DatabaseSchema | null, filter: unknown): unknown {
+  if (schema === null || filter === null || typeof filter !== 'object' || Array.isArray(filter)) return filter
+  const node = filter as Record<string, unknown>
+  if (Array.isArray(node.and)) return { ...node, and: node.and.map((item) => coerceFilter(schema, item)) }
+  if (Array.isArray(node.or)) return { ...node, or: node.or.map((item) => coerceFilter(schema, item)) }
+  if (typeof node.property !== 'string') return filter
+  const actual = schema[node.property]?.type
+  if (actual === 'status' && 'select' in node && !('status' in node)) {
+    const { select, ...rest } = node
+    return { ...rest, status: select }
+  }
+  if (actual === 'select' && 'status' in node && !('select' in node)) {
+    const { status, ...rest } = node
+    return { ...rest, select: status }
+  }
+  return filter
+}
+
+/**
+ * Coerce `select` <-> `status` clauses in a query filter using the cached database
+ * schema. Skips schema lookup when no such clause is present, and falls back to the
+ * original filter if the lookup fails.
+ */
+export async function normalizeFilterForDatabase(
+  databaseId: string,
+  filter: unknown,
+  call: typeof notionCall = notionCall,
+): Promise<unknown> {
+  if (!filterHasSelectOrStatus(filter)) return filter
+  try {
+    return coerceFilter(await databaseSchema(databaseId, call), filter)
+  } catch {
+    return filter
+  }
 }
 
 /** Ids from a plain string or an array of strings, or null when the value is not that. */
