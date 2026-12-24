@@ -249,6 +249,23 @@ describe('uploadBytes attachment', () => {
       },
     )
   })
+
+  it('rejects an archived or trashed target block before uploading any bytes', async () => {
+    const call = fakeCall((method, path) => {
+      if (method === 'GET' && path === '/v1/blocks/arch-1') return { id: 'arch-1', archived: true }
+      throw new Error(`unexpected ${method} ${path}`)
+    })
+    await assert.rejects(
+      uploadBytes({
+        data: new Uint8Array([1, 2, 3]),
+        filename: 'shot.png',
+        contentType: 'image/png',
+        blockId: 'arch-1',
+      }, call),
+      /archived|trash/i,
+    )
+    assert.equal(call.calls.some((c) => c.path === '/v1/file_uploads'), false, 'must not upload to archived block')
+  })
 })
 
 describe('uploadLocalFile', () => {
