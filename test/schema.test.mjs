@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { NotionError } from '../src/notion.ts'
-import { describeDatabase, normalizeProperties } from '../src/schema.ts'
+import { coerceFilter, describeDatabase, normalizeFilterForDatabase, normalizeProperties } from '../src/schema.ts'
 
 /*
  * Agents guessed property shapes from memory: a rich_text column got a select object (`LLM Agent`), and a property name
@@ -112,5 +112,82 @@ describe('normalizeProperties', () => {
     const relation = { Parent: { relation: [{ id: 'abc' }] } }
     const withRelation = { Parent: { type: 'relation' }, ...schema }
     assert.deepEqual(normalizeProperties(withRelation, relation), relation)
+  })
+})
+
+describe('coerceFilter', () => {
+  const statusSchema = {
+    Name: { type: 'title' },
+    Status: { type: 'status', options: ['Not started', 'In progress', 'Done'] },
+    Priority: { type: 'select', options: ['High', 'Low'] },
+  }
+
+  it('swaps select to status and status to select recursively in compound filters', () => {
+    const input = {
+      and: [
+        { property: 'Status', select: { equals: 'In progress' } },
+        {
+          or: [
+            { property: 'Priority', status: { equals: 'High' } },
+            { property: 'Name', title: { contains: 'bug' } },
+          ],
+        },
+      ],
+    }
+    const out = coerceFilter(statusSchema, input)
+    assert.deepEqual(out, {
+      and: [
+        { property: 'Status', status: { equals: 'In progress' } },
+        {
+          or: [
+            { property: 'Priority', select: { equals: 'High' } },
+            { property: 'Name', title: { contains: 'bug' } },
+          ],
+        },
+      ],
+    })
+    assert.ok('select' in input.and[0], 'input filter must not be mutated')
+  })
+
+  it('leaves matching and unknown filters unchanged', () => {
+    const matching = { property: 'Status', status: { equals: 'Done' } }
+    assert.deepEqual(coerceFilter(statusSchema, matching), matching)
+    const unknown = { property: 'Missing', select: { equals: 'X' } }
+    assert.deepEqual(coerceFilter(statusSchema, unknown), unknown)
+    assert.deepEqual(coerceFilter(null, matching), matching)
+  })
+
+  it('skips schema lookup for filters without select or status clauses', async () => {
+    let calls = 0
+    const fakeCall = async () => {
+      calls++
+      return { id: 'db-skip', title: [], properties: {} }
+    }
+    const filter = { property: 'Name', title: { contains: 'x' } }
+    assert.deepEqual(await normalizeFilterForDatabase('db-skip', filter, fakeCall), filter)
+    assert.equal(calls, 0)
+  })
+
+  it('coerces using the cached database schema and tolerates lookup errors', async () => {
+    let calls = 0
+    const dbCall = async () => {
+      calls++
+      return {
+        id: 'db-filter',
+        title: [],
+        properties: {
+          Status: { type: 'status', status: { options: [{ name: 'Done' }] } },
+        },
+      }
+    }
+    const filter = { property: 'Status', select: { equals: 'Done' } }
+    const coerced = await normalizeFilterForDatabase('db-filter', filter, dbCall)
+    assert.deepEqual(coerced, { property: 'Status', status: { equals: 'Done' } })
+    assert.equal(calls, 1)
+    assert.deepEqual(await normalizeFilterForDatabase('db-filter', filter, dbCall), coerced)
+    assert.equal(calls, 1, 'second query reuses cached schema')
+
+    const failingCall = async () => { throw new Error('offline') }
+    assert.deepEqual(await normalizeFilterForDatabase('db-fail', filter, failingCall), filter)
   })
 })
