@@ -174,7 +174,7 @@ export function notionBlocks(children: unknown[], name: string): any[] {
 const RICH_TEXT_LIMIT = 2000
 
 /** Split text into pieces of at most RICH_TEXT_LIMIT UTF-16 units, never inside a code point. */
-function splitContent(content: string): string[] {
+export function splitContent(content: string): string[] {
   const chunks: string[] = []
   let current = ''
   for (const ch of content) {
@@ -222,6 +222,13 @@ function describeValue(value: unknown): string {
 }
 
 const RATE_LIMIT_ATTEMPTS = 5
+const NETWORK_RETRY_ATTEMPTS = 3
+
+/** Only retry transport failures for reads/queries so writes cannot duplicate. */
+function isIdempotentRequest(method: string, path: string): boolean {
+  if (method === 'GET' || method === 'HEAD') return true
+  return method === 'POST' && (path === '/v1/search' || /^\/v1\/databases\/[^/]+\/query$/.test(path))
+}
 
 /** Wait what Notion asks for, else back off exponentially with jitter. A 429 was not applied, so writes retry too. */
 function backoff(retryAfter: string | null, attempt: number, signal?: AbortSignal): Promise<void> {
@@ -253,8 +260,19 @@ export async function notionRequest(
     payload = JSON.stringify(body)
   }
   let response: Response
+  let networkAttempt = 0
   for (let attempt = 1; ; attempt++) {
-    response = await fetch(NOTION_API + path, { method, signal, headers, body: payload })
+    try {
+      response = await fetch(NOTION_API + path, { method, signal, headers, body: payload })
+    } catch (error) {
+      networkAttempt += 1
+      if (!isIdempotentRequest(method, path) || networkAttempt >= NETWORK_RETRY_ATTEMPTS || signal?.aborted) {
+        throw error
+      }
+      await backoff(null, networkAttempt, signal)
+      attempt -= 1
+      continue
+    }
     if (response.status !== 429 || attempt === RATE_LIMIT_ATTEMPTS) break
     await backoff(response.headers.get('retry-after'), attempt, signal)
   }
@@ -332,7 +350,7 @@ export function normalizeId(raw: string): string {
   if (s.includes('/')) {
     s = (s.split('/').pop() ?? '').split('?')[0].split('#')[0]
   }
-  const match = /([0-9a-fA-F]{32})$/.exec(s.replace(/-/g, ''))
+  const match = /([0-9a-fA-F]{32})$/.exec(s.replace(/[\s-]+/g, ''))
   if (match === null) return s
   const id = match[1]!
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`
@@ -394,6 +412,20 @@ export function simplifyProperties(props: any): Record<string, unknown> {
 /** Related-page lookups one read or query may make, so a single call cannot flood Notion. */
 export const RELATION_LOOKUP_CAP = 25
 
+/** Cache resolved relation titles per caller to avoid repeated GETs and 429s. */
+const RELATION_TITLE_TTL_MS = 5 * 60_000
+const RELATION_TITLE_CACHE_MAX = 500
+const relationTitleCaches = new WeakMap<NotionCaller, Map<string, { at: number; title: string }>>()
+
+function titleCacheFor(call: NotionCaller): Map<string, { at: number; title: string }> {
+  let cache = relationTitleCaches.get(call)
+  if (cache === undefined) {
+    cache = new Map()
+    relationTitleCaches.set(call, cache)
+  }
+  return cache
+}
+
 /** Title of a page object, from its title property whatever it is named. */
 function titleOf(page: any): string {
   const titleProp = Object.values(page?.properties ?? {}).find((p: any) => p?.type === 'title')
@@ -410,16 +442,28 @@ export async function resolveProperties(
   budget = { left: RELATION_LOOKUP_CAP },
 ): Promise<Record<string, unknown>> {
   const out = simplifyProperties(props)
+  const cache = titleCacheFor(call)
+  const now = Date.now()
   for (const [key, raw] of Object.entries(props ?? {})) {
     const prop = raw as any
     if (prop?.type !== 'relation') continue
     const entries: Record<string, unknown>[] = []
     for (const rel of prop.relation ?? []) {
       const entry: Record<string, unknown> = { id: rel.id }
-      if (budget.left > 0) {
+      const id = normalizeId(rel.id)
+      const hit = cache.get(id)
+      if (hit !== undefined && now - hit.at < RELATION_TITLE_TTL_MS) {
+        entry.title = hit.title
+      } else if (budget.left > 0) {
         budget.left -= 1
         try {
-          entry.title = titleOf(await call('GET', `/v1/pages/${encodeURIComponent(normalizeId(rel.id))}`))
+          const title = titleOf(await call('GET', `/v1/pages/${encodeURIComponent(id)}`))
+          if (cache.size >= RELATION_TITLE_CACHE_MAX) {
+            const oldest = cache.keys().next().value
+            if (oldest !== undefined) cache.delete(oldest)
+          }
+          cache.set(id, { at: now, title })
+          entry.title = title
         } catch {
           // keep the bare id
         }

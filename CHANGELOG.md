@@ -5,8 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Changed
+
+- Compacted `NOTION_GUIDANCE` (saves ~50% prompt tokens on every step across all sessions) and removed pretty-print indentation from tool JSON outputs.
+- Cached resolved relation page titles per caller (5-minute TTL) to prevent redundant page reads and 429 bursts.
+
 ### Fixed
 
+- Transient `fetch` errors on idempotent `GET`, `POST /v1/search`, and database queries retry up to 3 attempts with backoff; writes are never retried on transport failure.
+- `normalizeId` accepts UUIDs with internal whitespace.
+- `title` and `rich_text` database property writes split strings longer than 2000 chars into valid Notion text runs, and `Unknown property` errors suggest `notion_update_database`.
 - Wrong-type property wrappers are converted to the column type, plain strings are accepted as blocks and rich_text runs, and 429 responses are retried.
 
 ### Added
