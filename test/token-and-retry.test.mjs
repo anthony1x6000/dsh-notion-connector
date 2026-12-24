@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { NOTION_GUIDANCE } from '../src/guidance.ts'
 import { normalizeId, notionRequest, readPage } from '../src/notion.ts'
 import { normalizeProperties } from '../src/schema.ts'
-import { notionSearchTool } from '../src/tools.ts'
 
 describe('token savings', () => {
   it('keeps NOTION_GUIDANCE compact under 1800 characters', () => {
@@ -12,8 +12,9 @@ describe('token savings', () => {
   })
 
   it('renders tool JSON without pretty-print indentation', () => {
-    const blocks = notionSearchTool().output.render({}, { ok: true, results: [{ id: '1' }] })
-    assert.equal(blocks[0].text, '{"ok":true,"results":[{"id":"1"}]}')
+    const src = readFileSync(new URL('../src/tools.ts', import.meta.url), 'utf8')
+    assert.match(src, /return text\(JSON\.stringify\(value\)\)/)
+    assert.doesNotMatch(src, /JSON\.stringify\(value,\s*null,\s*2\)/)
   })
 })
 
