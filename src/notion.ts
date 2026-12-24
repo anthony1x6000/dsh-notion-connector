@@ -931,6 +931,22 @@ export async function uploadBytes(input: UploadBytesInput, call: NotionCaller = 
   const singlePartMax = input.limits?.singlePartMaxBytes ?? SINGLE_PART_MAX_BYTES
   const partSize = input.limits?.partSizeBytes ?? MULTIPART_PART_BYTES
   if (partSize <= 0) throw new NotionError('partSizeBytes must be positive.')
+  const attachTargetId = input.blockId !== undefined && input.blockId.trim() !== ''
+    ? normalizeId(input.blockId)
+    : undefined
+  if (attachTargetId !== undefined) {
+    let target: any
+    try {
+      target = await call('GET', `/v1/blocks/${encodeURIComponent(attachTargetId)}`)
+    } catch {
+      target = undefined
+    }
+    if (target?.archived === true || target?.in_trash === true) {
+      throw new NotionError(
+        `Cannot attach ${filename} to ${attachTargetId}: target block is archived or in the trash. Restore it or choose an active block/page before uploading.`,
+      )
+    }
+  }
   const multiPart = data.byteLength > singlePartMax
   const partCount = multiPart ? Math.ceil(data.byteLength / partSize) : 0
 
