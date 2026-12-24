@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Fixed
+
+- Wrong-type property wrappers are converted to the column type, plain strings are accepted as blocks and rich_text runs, and 429 responses are retried.
+
 ### Added
 
 - `notion_update_database`: edit a database schema at the database level with `PATCH /v1/databases/{id}` — add,

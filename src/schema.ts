@@ -73,6 +73,15 @@ function richText(value: string) {
   return [{ text: { content: value } }]
 }
 
+/** The text or option name(s) inside a select, status, multi_select, title or rich_text wrapper. */
+function unwrap(inner: any): string | string[] | undefined {
+  if (typeof inner?.name === 'string') return inner.name
+  if (!Array.isArray(inner) || inner.length === 0) return undefined
+  if (inner.every((v) => typeof v?.name === 'string')) return inner.map((v) => v.name)
+  if (inner.every((v) => typeof v?.text?.content === 'string')) return inner.map((v) => v.text.content).join('')
+  return undefined
+}
+
 /** Coerce one plain value to the native shape for its property type, or refuse it by name. */
 function normalizeValue(name: string, prop: PropertySchema, value: unknown): unknown {
   if (value === null || value === undefined) return value
@@ -85,6 +94,8 @@ function normalizeValue(name: string, prop: PropertySchema, value: unknown): unk
     const keys = Object.keys(value as object)
     const foreign = keys.find((key) => KEYED_TYPES.has(key) && key !== prop.type)
     if (foreign !== undefined) {
+      const plain = unwrap((value as Record<string, unknown>)[foreign])
+      if (plain !== undefined) return normalizeValue(name, prop, plain)
       throw new NotionError(
         `"${name}" is a ${prop.type} property, not ${foreign}. Send {"${prop.type}": ...} or a plain value.`,
       )
