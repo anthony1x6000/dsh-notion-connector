@@ -8,10 +8,10 @@
  */
 
 import { setTimeout } from 'node:timers/promises'
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 
 /** Notion REST base URL. */
 export const NOTION_API = 'https://api.notion.com'
@@ -69,6 +69,43 @@ export class NotionError extends Error {
 export type JsonArgKind = 'object' | 'array'
 
 /**
+ * Parse JSON text, correcting only the run of closing brackets that ends it: a long block array is often one bracket
+ * short or over there, and the right closers follow from what is still open.
+ */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    const body = text.replace(/[\]}\s]+$/, '')
+    const open: string[] = []
+    let inString = false
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i]!
+      if (inString) {
+        if (ch === '\\') i++
+        else if (ch === '"') inString = false
+      } else if (ch === '"') inString = true
+      else if (ch === '{') open.push('}')
+      else if (ch === '[') open.push(']')
+      else if ((ch === '}' || ch === ']') && open.pop() !== ch) throw error
+    }
+    if (inString || body === text) throw error
+    try {
+      return JSON.parse(body + open.reverse().join(''))
+    } catch {
+      throw error
+    }
+  }
+}
+
+/** Where a JSON.parse failure is, with the text around it. */
+function jsonErrorPlace(text: string, error: unknown): string {
+  const at = Number(/position (\d+)/.exec(String(error))?.[1] ?? Number.NaN)
+  if (Number.isNaN(at)) return ': the text ends too early'
+  return ` at character ${at + 1}, near ${text.slice(Math.max(0, at - 40), at + 20)}`
+}
+
+/**
  * Normalize one structured Notion argument.
  *
  * Tools advertise these arguments as JSON text in a string (see JSON_TEXT_PARAM), but native objects and arrays are
@@ -84,13 +121,13 @@ export function jsonArg<T = unknown>(value: unknown, name: string, kind: JsonArg
     const text = value.trim()
     if (text === '') return undefined
     try {
-      parsed = JSON.parse(text)
-    } catch {
+      parsed = parseJson(text)
+    } catch (error) {
       const example = kind === 'array'
         ? '[{"type":"paragraph","paragraph":{"rich_text":[{"text":{"content":"Hi"}}]}}]'
         : '{"Name":{"title":[{"text":{"content":"Title"}}]}}'
       throw new NotionError(
-        `${name} is not valid JSON. Send the Notion structure as JSON text in a string, for example ${example}.`,
+        `${name} is not valid JSON${jsonErrorPlace(text, error)}. Fix that spot and send it again as JSON text in a string, for example ${example}.`,
       )
     }
   }
@@ -230,6 +267,27 @@ function isIdempotentRequest(method: string, path: string): boolean {
   return method === 'POST' && (path === '/v1/search' || /^\/v1\/databases\/[^/]+\/query$/.test(path))
 }
 
+const NEVER_CONNECTED = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+])
+
+/** Whether a fetch failed before it had a connection, so Notion cannot have seen the request. */
+function neverConnected(error: unknown): boolean {
+  const cause = (error as any)?.cause
+  const causes: any[] = Array.isArray(cause?.errors) && cause.errors.length > 0 ? cause.errors : [cause]
+  return causes.every((c) => NEVER_CONNECTED.has(c?.code) || c?.syscall === 'connect')
+}
+
+/** A transport failure in words: its cause, and whether a write may have landed. */
+function networkError(error: unknown, method: string, path: string): NotionError {
+  const cause = (error as any)?.cause
+  const code = cause?.code ?? cause?.errors?.[0]?.code ?? cause?.message
+  const outcome = isIdempotentRequest(method, path) || neverConnected(error)
+    ? 'Nothing was changed; try again later, and tell the user if it keeps failing.'
+    : 'The write may have been applied: read the target before sending it again.'
+  return new NotionError(`Could not reach Notion: ${error instanceof Error ? error.message : String(error)}${code ? ` (${code})` : ''}. ${outcome}`)
+}
+
 /** Wait what Notion asks for, else back off exponentially with jitter. A 429 was not applied, so writes retry too. */
 function backoff(retryAfter: string | null, attempt: number, signal?: AbortSignal): Promise<void> {
   const seconds = retryAfter === null ? 2 ** (attempt - 1) * (0.5 + Math.random()) : Number(retryAfter)
@@ -266,9 +324,9 @@ export async function notionRequest(
       response = await fetch(NOTION_API + path, { method, signal, headers, body: payload })
     } catch (error) {
       networkAttempt += 1
-      if (!isIdempotentRequest(method, path) || networkAttempt >= NETWORK_RETRY_ATTEMPTS || signal?.aborted) {
-        throw error
-      }
+      if (signal?.aborted) throw error
+      const safe = isIdempotentRequest(method, path) || neverConnected(error)
+      if (!safe || networkAttempt >= NETWORK_RETRY_ATTEMPTS) throw networkError(error, method, path)
       await backoff(null, networkAttempt, signal)
       attempt -= 1
       continue
@@ -286,7 +344,10 @@ export async function notionRequest(
     }
   }
   if (!response.ok) {
-    const message = data !== null && typeof data.message === 'string' ? data.message : `HTTP ${response.status}`
+    let message = data !== null && typeof data.message === 'string' ? data.message : `HTTP ${response.status}`
+    if (/should be a valid uuid/.test(message)) {
+      message += ' A Notion id has 32 hex characters: copy the whole id from notion_search or the page URL.'
+    }
     const code = data !== null && typeof data.code === 'string' ? data.code : undefined
     throw new NotionError(message, response.status, code)
   }
@@ -657,7 +718,10 @@ export async function readPage(
   afterBlockId?: string,
 ): Promise<any> {
   const pageId = normalizeId(pageIdRaw)
-  const page = await call('GET', `/v1/pages/${encodeURIComponent(pageId)}`)
+  const page = await call('GET', `/v1/pages/${encodeURIComponent(pageId)}`).catch((error) => {
+    if (!/is a database, not a page/.test(String(error?.message))) throw error
+    throw new NotionError(`${pageId} is a database, not a page. Call notion_get_database for its properties or notion_query_database for its rows.`)
+  })
   // A page-parented page names its title property "title"; a database row can
   // name it anything, so find the property by type instead of by key.
   const titleProp = Object.values(page.properties ?? {}).find((p: any) => p?.type === 'title')
@@ -1004,6 +1068,19 @@ export async function uploadBytes(input: UploadBytesInput, call: NotionCaller = 
     }
   }
   return result
+}
+
+/** Absolute path of a file to upload; a missing relative one names the directory it was looked up in. */
+export function resolveUploadPath(target: string, cwd: string): string {
+  const path = isAbsolute(target) ? target : resolve(cwd, target)
+  if (isAbsolute(target) || existsSync(path)) return path
+  const worktrees = join(cwd, '.worktrees')
+  const copies = existsSync(worktrees)
+    ? readdirSync(worktrees).map((name) => resolve(worktrees, name, target)).filter((copy) => existsSync(copy))
+    : []
+  throw new NotionError(
+    `Upload file not found: ${target} was looked up in the session directory ${cwd}, which does not follow cd. Send an absolute path${copies.length > 0 ? `, for example ${copies.slice(0, 3).join(' or ')}` : ''}.`,
+  )
 }
 
 /** Read a local file and upload it through Notion's File Upload API. */
