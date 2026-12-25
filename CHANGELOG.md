@@ -12,6 +12,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- `files` properties accept a bare array, one file object, an upload id or a URL; `date` accepts `{start, end}`; wrappers may hold a plain string. A value that fits no shape is refused with the property name instead of a Notion validation error about other properties.
+- `children` / `properties` text with a wrong run of closing brackets at its end is repaired; any other JSON mistake is reported with its position and the text around it.
+- A network failure names its cause and says whether a write may have been applied. A write is retried when no connection was made.
+- `notion_upload_file` names the directory a relative path was looked up in and suggests a copy found in a worktree. Malformed ids and database ids passed to `notion_read_page` say what to do.
 - Transient `fetch` errors on idempotent `GET`, `POST /v1/search`, and database queries retry up to 3 attempts with backoff; writes are never retried on transport failure.
 - `normalizeId` accepts UUIDs with internal whitespace.
 - `title` and `rich_text` database property writes split strings longer than 2000 chars into valid Notion text runs, and `Unknown property` errors suggest `notion_update_database`.

@@ -8,7 +8,6 @@
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { isAbsolute, resolve } from 'node:path'
 import {
   NotionError,
   appendBlocks,
@@ -22,6 +21,7 @@ import {
   normalizeId,
   queryDatabase,
   readPage,
+  resolveUploadPath,
   searchWorkspace,
   simplifyProperties,
   updateBlock,
@@ -179,7 +179,7 @@ export function notionUpdateDatabaseTool() {
 export function notionCreatePageTool() {
   return defineTool({
     name: 'notion_create_page',
-    description: 'Create a page in Notion. For a database parent, call notion_get_database first: property names must match the schema. For a database parent, plain values are converted by property type (string → title/rich_text/select/url/email, number, boolean, string array → multi_select, relation or people ids, "start → end" date range); native values like {"rich_text":[...]} also work. For a page parent, only title is set, and a plain string is converted. Formula, rollup and created/edited properties are read-only. children use the native block structures; a rich_text string is converted, and text over 2000 characters is split into runs.' +
+    description: 'Create a page in Notion. For a database parent, call notion_get_database first: property names must match the schema. For a database parent, plain values are converted by property type (string → title/rich_text/select/url/email, number, boolean, string array → multi_select, relation or people ids, "start → end" date range, upload id or URL → files); native values like {"rich_text":[...]} also work. For a page parent, only title is set, and a plain string is converted. Formula, rollup and created/edited properties are read-only. children use the native block structures; a rich_text string is converted, and text over 2000 characters is split into runs.' +
       'Triggers: create Notion page, write to Notion, save to Notion.',
     parameters: {
       parentType: { type: 'string', enum: ['page', 'database'], required: true, description: 'Parent object type' },
@@ -347,7 +347,7 @@ export type CwdResolver = (agent: unknown, signal?: AbortSignal) => Promise<stri
 export function notionUploadFileTool(resolveCwd: CwdResolver) {
   return defineTool({
     name: 'notion_upload_file',
-    description: 'Upload a local file (image, video, audio, PDF, or another supported file) to Notion with the File Upload API and optionally append it as a media block to a page or block. filePath is absolute or relative to the session working directory. blockId is the page or block id/URL to append to; omit it to only upload and return fileUploadId for use in notion_create_page or notion_append_blocks children or a files property with {"type":"file_upload","file_upload":{"id":"<fileUploadId>"}}. blockType defaults from the file type (image/video/audio/pdf, else file); pass file to attach any file as a download. An uploaded id expires after 1 hour unless attached. ' +
+    description: 'Upload a local file (image, video, audio, PDF, or another supported file) to Notion with the File Upload API and optionally append it as a media block to a page or block. filePath is absolute (use this from a worktree) or relative to the session working directory. blockId is the page or block id/URL to append to; omit it to only upload and return fileUploadId for use in notion_create_page or notion_append_blocks children or a files property with {"type":"file_upload","file_upload":{"id":"<fileUploadId>"}}. blockType defaults from the file type (image/video/audio/pdf, else file); pass file to attach any file as a download. An uploaded id expires after 1 hour unless attached. ' +
       'Triggers: upload media to Notion, attach image/video/file to a Notion page.',
     parameters: {
       filePath: { type: 'string', required: true, description: 'Local path to the file to upload, relative to the session working directory or absolute' },
@@ -366,8 +366,7 @@ export function notionUploadFileTool(resolveCwd: CwdResolver) {
     async execute(args, exec) {
       const target = args.filePath.trim()
       if (target === '') throw new NotionError('filePath must not be empty.')
-      const cwd = await resolveCwd(exec.agent, exec.signal)
-      const filePath = isAbsolute(target) ? target : resolve(cwd, target)
+      const filePath = resolveUploadPath(target, await resolveCwd(exec.agent, exec.signal))
       return uploadLocalFile(filePath, {
         filename: args.filename,
         contentType: args.contentType,

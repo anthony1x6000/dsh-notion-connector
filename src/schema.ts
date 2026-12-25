@@ -34,6 +34,12 @@ const KEYED_TYPES = new Set([
   'title', 'rich_text', 'select', 'status', 'multi_select', 'number', 'checkbox', 'url', 'email', 'phone_number', 'date',
 ])
 
+/** Types whose native value inside the key is itself a string. */
+const STRING_VALUED = { url: true, email: true, phone_number: true }
+
+/** Types an object carrying only a `name` can be read as. */
+const NAMED = new Set(['title', 'rich_text', 'select', 'status', 'multi_select'])
+
 /** Property types Notion computes; a write to one is refused by name. */
 const READ_ONLY_TYPES = new Set([
   'formula', 'rollup', 'created_time', 'created_by', 'last_edited_time', 'last_edited_by', 'unique_id', 'verification',
@@ -128,8 +134,28 @@ function richText(value: string) {
   return splitContent(value).map((content) => ({ text: { content } }))
 }
 
+/** How to write each type whose plain form is not obvious, for error messages. */
+const SHAPES: Record<string, string> = {
+  date: 'an ISO date string, "start → end", or {"start": "2026-01-31"}',
+  files: 'the fileUploadId from notion_upload_file, a URL, or [{"type":"file_upload","file_upload":{"id":"..."}}]',
+  relation: 'a page id or an array of page ids',
+  people: 'a user id or an array of user ids',
+}
+
+/** One entry of a files property from an upload id, a URL or a native file object. */
+function fileEntry(name: string, value: any): unknown {
+  if (typeof value === 'string') {
+    if (!/^https?:\/\//.test(value)) return { type: 'file_upload', file_upload: { id: value } }
+    const label = value.split(/[?#]/)[0]!.split('/').pop() || value
+    return { name: label.slice(0, 100), type: 'external', external: { url: value } }
+  }
+  if (value?.file_upload || value?.external || value?.file) return value
+  throw new NotionError(`"${name}" is a files property: send ${SHAPES.files}.`)
+}
+
 /** The text or option name(s) inside a select, status, multi_select, title or rich_text wrapper. */
 function unwrap(inner: any): string | string[] | undefined {
+  if (typeof inner === 'string') return inner
   if (typeof inner?.name === 'string') return inner.name
   if (!Array.isArray(inner) || inner.length === 0) return undefined
   if (inner.every((v) => typeof v?.name === 'string')) return inner.map((v) => v.name)
@@ -155,12 +181,22 @@ function normalizeValue(name: string, prop: PropertySchema, value: unknown): unk
         `"${name}" is a ${prop.type} property, not ${foreign}. Send {"${prop.type}": ...} or a plain value.`,
       )
     }
+    const own = (value as Record<string, unknown>)[prop.type]
+    if (own !== undefined) return typeof own === 'string' && !(prop.type in STRING_VALUED) ? normalizeValue(name, prop, own) : value
+    if (prop.type === 'date' && 'start' in value) return { date: value }
+    if (prop.type === 'files') return { files: [fileEntry(name, value)] }
+    const plain = unwrap(value)
+    if (plain !== undefined && NAMED.has(prop.type)) return normalizeValue(name, prop, plain)
+    if (KEYED_TYPES.has(prop.type) || prop.type in SHAPES) {
+      throw new NotionError(`"${name}" is a ${prop.type} property: send ${SHAPES[prop.type] ?? 'a plain value'}, or {"${prop.type}": ...}.`)
+    }
     return value
   }
 
   switch (prop.type) {
     case 'title':
     case 'rich_text':
+      if (Array.isArray(value) && value.every((run) => typeof run === 'object' && run !== null)) return { [prop.type]: value }
       if (typeof value !== 'string') throw new NotionError(`"${name}" is a ${prop.type} property: send a string.`)
       return { [prop.type]: richText(value) }
     case 'select':
@@ -197,6 +233,8 @@ function normalizeValue(name: string, prop: PropertySchema, value: unknown): unk
       if (ids === null) throw new NotionError(`"${name}" is a people property: send a user id or an array of user ids.`)
       return { people: ids.map((id) => ({ object: 'user', id })) }
     }
+    case 'files':
+      return { files: (Array.isArray(value) ? value : [value]).map((entry) => fileEntry(name, entry)) }
     case 'url':
     case 'email':
     case 'phone_number':
